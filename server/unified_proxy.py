@@ -405,9 +405,16 @@ def send_email(body: dict[str, str]) -> str:
   event = service.events().get(calendarId=EMAIL, eventId=body.get("event_id")).execute()
   description = event.get("description", "")
   email_match = re.search(r'Email:\s*([^\n]+)', description)
-  client_email = email_match.group(1).strip() if email_match else None
+
+  if body.get("to"):
+    client_email=body.get("to")
+  else:
+    client_email = email_match.group(1).strip() if email_match else None
+
+  subject="Message" if not body.get("subject") else body.get("subject")
+
   if client_email:
-    send_email_smtp(to_email=client_email,subject="Message",body=body.get("body"),is_html=True)
+    send_email_smtp(to_email=client_email,subject=subject,body=body.get("body"),is_html=True)
     return "Email sent"
   else:
     return "No email sent"

@@ -20,11 +20,11 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { FormsModule } from '@angular/forms';
 import { ConfirmRdvDialog, ConfirmRdvDialogData } from './confirm-rdv-dialog/confirm-rdv-dialog';
 import * as packageJson from '../../package.json';
-import { RouterLink, RouterLinkActive, Router } from '@angular/router';
 import { VerticalCard } from './vertical-card/vertical-card';
 import { ScreenService } from './screen.service';
 import { AnalyticsService } from './analytics.service';
 import { dateToStr, read_email_template } from '../main';
+import { Router } from '@angular/router';
 
 interface BusySlot {
   time: string;
@@ -549,29 +549,32 @@ export class App implements OnInit {
 
       const formatDateTime = (d: Date) => d.toISOString();
 
+      let body= await read_email_template('confirmation_demande', {
+        start_time: dateToStr(startDateTime),
+        firstname: this.prenom(),
+        lastname: this.nom(),
+        medium: this.seanceType() == 'distant' ? 'en visio' : 'en présentiel',
+        duration: typeSeanceDuration + 'min',
+      })
 
+      let event:any = {
+        title: taskTitle,
+        start_time: startDateTime,
+        end_time: endDateTime,
+        description: taskNotes,
+        email: this.email(),
+        email_body:body,
+        email_subject: 'Réception de votre demande',
+        phone: this.telephone(),
+        seance_type: this.selectedTypeSeance()?.nom || seanceTypeLabel,
+      };
       // Add to Google Calendar as "à confirmer"
       this.http
-        .post('/api/calendar/add-to-calendar', {
-          title: taskTitle,
-          start_time: startDateTime,
-          end_time: endDateTime,
-          description: taskNotes,
-          email: this.email(),
-          email_body: await read_email_template('confirmation_demande', {
-            start_time: dateToStr(startDateTime),
-            firstname: this.prenom(),
-            lastname: this.nom(),
-            medium: this.seanceType() == 'distant' ? 'en visio' : 'en présentiel',
-            duration: typeSeanceDuration + "min",
-          }),
-          email_subject: 'Réception de votre demande',
-          phone: this.telephone(),
-          seance_type: this.selectedTypeSeance()?.nom || seanceTypeLabel,
-        })
+        .post('/api/calendar/add-to-calendar',event)
         .subscribe({
           next: (created: any) => {
-            this.notifyEmilie(created);
+            event.id=created.id
+            this.notifyEmilie(event);
           },
           error: (err) => console.error('Failed to add calendar event:', err),
         });
@@ -659,7 +662,9 @@ export class App implements OnInit {
     return `${y}-${m}-${d}`;
   }
 
+
   private async notifyEmilie(created: any) {
+    console.log("Notification therapeute "+JSON.stringify(created))
     const eventId = created?.id;
     if (!eventId) {
       console.warn('Cannot notify Emilie: missing event id in calendar response');
@@ -668,13 +673,19 @@ export class App implements OnInit {
     const body = await read_email_template('nouvelle_demande', {
       firstname: this.prenom(),
       lastname: this.nom(),
-      start_time: dateToStr(new Date(this.selectedDate()!)),
-      duration: (this.selectedTypeSeance()?.duree || 60) + 'min',
-      medium: this.seanceType() == 'distant' ? 'en visio' : 'en présentiel',
+      phone: created.phone,
+      start_time: dateToStr(created.start_time),
+      type: created.seance_type
     });
     this.http
-      .post('/api/sendemail', { event_id: eventId, body })
+      .post('/api/sendemail', {
+        event_id: eventId,
+        subject:"Nouvelle demande de rendez-vous",
+        to:"pommier.therapeute@gmail.com",
+        body:body
+      })
       .subscribe({
+        next: () => {console.log("Confirmation envoyé")},
         error: (err) => console.error("Échec de l'envoi de la notification à Emilie:", err),
       });
   }

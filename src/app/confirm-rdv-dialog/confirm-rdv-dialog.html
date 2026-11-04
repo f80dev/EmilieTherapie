@@ -9,6 +9,13 @@
 
   <ul class="recap">
     <li>
+      <mat-icon>category</mat-icon>
+      <div>
+        <strong>Type de séance</strong>
+        <span>{{ data.typeSeance }}</span>
+      </div>
+    </li>
+    <li>
       <mat-icon>calendar_today</mat-icon>
       <div>
         <strong>Date</strong>
@@ -29,13 +36,7 @@
         <span>{{ data.duree }} min</span>
       </div>
     </li>
-    <li>
-      <mat-icon>category</mat-icon>
-      <div>
-        <strong>Type de séance</strong>
-        <span>{{ data.typeSeance }}</span>
-      </div>
-    </li>
+
     <li>
       @if (data.medium === 'presentiel') {
         <mat-icon>place</mat-icon>
