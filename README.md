@@ -55,10 +55,28 @@ Guide complet : **[DEPLOY_TEST.md](DEPLOY_TEST.md)**.
 
 ## Development server
 
-To start a local development server, run:
+### Prérequis
+
+- **Node.js >= 20.19** (22 LTS recommandé) — requis par Angular 21 et Firebase 12
+- npm 10+
+
+### Installation
 
 ```bash
-ng serve
+npm ci          # ou : npm install
+```
+
+> Si le build échoue avec `[ERROR] Could not resolve "firebase/app"` (ou un
+> autre module), c'est que `node_modules` est absent ou obsolète :
+> `rm -rf node_modules && npm ci`, ou `./clean-install.sh` qui purge aussi les
+> caches Angular.
+> Le script `scripts/check-deps.js` (lancé automatiquement avant chaque
+> build/serve) vous le dira explicitement.
+
+### Lancer le site
+
+```bash
+npm start          # ou : npx ng serve
 ```
 
 Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
