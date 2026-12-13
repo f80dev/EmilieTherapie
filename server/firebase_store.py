@@ -1,0 +1,598 @@
+"""Stockage Firebase (Authentication + Firestore) des patients et de leurs rendez-vous.
+
+Architecture de sécurité
+-----------------------
+* Le SDK **Admin** (serveur uniquement) est le seul à écrire dans Firestore.
+* Le client web ne lit **jamais** Firestore directement : il passe par les
+  endpoints `/api/patient/*` du proxy FastAPI, qui exigent un jeton Firebase ID
+  (`Authorization: Bearer <idToken>`) et ne renvoient que les données du
+  patient authentifié.
+* Les règles Firestore livrées (`firestore.rules`) interdisent tout accès
+  client : `allow read, write: if false;`. Le SDK Admin contourne ces règles.
+
+Modèle de données
+------------------
+```
+patients/{patientId}                       # patientId = email normalisé
+  email, firstName, lastName, phone
+  firebaseUid: null | "<uid>"              # rempli à la création du compte
+  createdAt, updatedAt (ISO 8601)
+
+patients/{patientId}/appointments/{apptId} # apptId = id évènement Google Calendar
+  calendarEventId, title, start, end        # ISO 8601 avec fuseau
+  type, medium, lieu, duration              # minutes
+  status: pending | confirmed | cancelled
+  createdAt, updatedAt
+```
+
+Variables d'environnement
+-------------------------
+| Nom | Requis | Description |
+|---|---|---|
+| `FIREBASE_SERVICE_ACCOUNT` | prod | JSON du compte de service (clé privée incluse). Secret Cloud Run. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | alternative | Chemin du fichier JSON du compte de service (ADC). |
+| `FIREBASE_PROJECT_ID` | optionnel | ID du projet Firebase (sinon déduit du compte de service). |
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+try:  # firebase-admin est optionnel : le proxy doit démarrer même sans Firebase
+    import firebase_admin
+    from firebase_admin import credentials as fb_credentials
+    from firebase_admin import firestore as fb_firestore
+
+    FIREBASE_AVAILABLE = True
+except Exception as exc:  # pragma: no cover
+    firebase_admin = None  # type: ignore[assignment]
+    fb_credentials = None  # type: ignore[assignment]
+    fb_firestore = None  # type: ignore[assignment]
+    FIREBASE_AVAILABLE = False
+    logger.warning("firebase-admin indisponible: %s", exc)
+
+
+class FirebaseUnavailable(RuntimeError):
+    """Levée quand Firebase n'est pas configuré ou injoignable."""
+
+
+class PatientAlreadyLinked(RuntimeError):
+    """Levée quand le patient est déjà rattaché à un autre compte utilisateur."""
+
+
+class InvalidToken(RuntimeError):
+    """Levée quand un jeton Firebase ID est invalide, expiré ou révoqué."""
+
+
+STATUS_PENDING = "pending"
+STATUS_CONFIRMED = "confirmed"
+STATUS_CANCELLED = "cancelled"
+STATUS_CANCEL_REQUESTED = "cancel_requested"
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_email(email: str) -> str:
+    """Normalise un email (casse + espaces) pour servir de clé de patient."""
+    return (email or "").strip().lower()
+
+
+def is_valid_email(email: str) -> bool:
+    return bool(_EMAIL_RE.match(normalize_email(email)))
+
+
+def patient_doc_id(email: str) -> str:
+    """Identifiant de document Firestore déterministe dérivé de l'email.
+
+    On évite l'email brut comme ID : Firestore interdit `/` dans les IDs et
+    l'email est une donnée personnelle (meilleure pratique : ID non lisible).
+    On utilise donc un hash SHA-256 tronqué, déterministe et réversible via
+    le champ `email` stocké dans le document.
+    """
+    digest = hashlib.sha256(normalize_email(email).encode("utf-8")).hexdigest()
+    return digest[:24]
+
+
+def _now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _to_iso(value: Any) -> Optional[str]:
+    """Normalise une date (datetime / str Firestore / timestamp) en ISO 8601."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=datetime.timezone.utc)
+        return value.astimezone(datetime.timezone.utc).isoformat()
+    return str(value)
+
+
+def _parse_calendar_datetime(value: Any) -> Optional[str]:
+    """Convertit une date Google Calendar ('2026-06-01T10:00:00+02:00') en ISO UTC."""
+    if not value:
+        return None
+    if isinstance(value, datetime.datetime):
+        return _to_iso(value)
+    text = str(value).strip()
+    try:
+        parsed = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc).isoformat()
+
+
+DESCRIPTION_PATTERNS = {
+    "email": re.compile(r"^Email:\s*(.+)$", re.MULTILINE),
+    "phone": re.compile(r"^Téléphone:\s*(.+)$", re.MULTILINE),
+    "firstName": re.compile(r"^Prenom:\s*(.+)$", re.MULTILINE),
+    "lastName": re.compile(r"^Nom:\s*(.+)$", re.MULTILINE),
+    "type": re.compile(r"^Type de séance:\s*(.+)$", re.MULTILINE),
+    "duration": re.compile(r"^Durée:\s*(.+)$", re.MULTILINE),
+    "lieu": re.compile(r"^Lieu:\s*(.+)$", re.MULTILINE),
+    "medium": re.compile(r"^En:\s*(.+)$", re.MULTILINE),
+}
+
+
+def parse_description(description: str) -> Dict[str, str]:
+    """Extrait les informations patient depuis la description d'un évènement."""
+    parsed: Dict[str, str] = {}
+    if not description:
+        return parsed
+    for key, pattern in DESCRIPTION_PATTERNS.items():
+        match = pattern.search(description)
+        if match:
+            parsed[key] = match.group(1).strip()
+    return parsed
+
+
+def generate_password(length: int = 12) -> str:
+    """Génère un mot de passe lisible (sans caractères ambigus)."""
+    alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def parse_duration_minutes(duration: str) -> Optional[int]:
+    """'60min' / '1h30' / '90' -> minutes."""
+    if not duration:
+        return None
+    text = duration.strip().lower()
+    match = re.search(r"(\d+)\s*min", text)
+    if match:
+        return int(match.group(1))
+    match = re.search(r"(\d+)\s*h\s*(\d*)", text)
+    if match:
+        minutes = int(match.group(1)) * 60
+        if match.group(2):
+            minutes += int(match.group(2))
+        return minutes
+    match = re.search(r"^(\d+)$", text)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+class FirebaseStore:
+    """Accès Firestore (patients + rendez-vous) via le SDK Admin."""
+
+    def __init__(self) -> None:
+        self._db = None
+        self._auth = None
+        self._init_error: Optional[str] = None
+
+    # ------------------------------------------------------------------ init
+    def _credentials(self):
+        raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
+        if raw:
+            try:
+                info = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise FirebaseUnavailable(
+                    "FIREBASE_SERVICE_ACCOUNT n'est pas un JSON valide"
+                ) from exc
+            return fb_credentials.Certificate(info)
+        path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+        if path:
+            return fb_credentials.Certificate(path)
+        return fb_credentials.ApplicationDefault()
+
+    def _initialize(self):
+        if self._db is not None:
+            return
+        if not FIREBASE_AVAILABLE:
+            raise FirebaseUnavailable(
+                "firebase-admin n'est pas installé sur le serveur"
+            )
+        if not firebase_admin._apps:  # noqa: SLF001 (usage documenté de l'API)
+            try:
+                firebase_admin.initialize_app(self._credentials())
+            except Exception as exc:
+                self._init_error = str(exc)
+                raise FirebaseUnavailable(
+                    f"Initialisation Firebase impossible: {exc}"
+                ) from exc
+        self._db = fb_firestore.client()
+        self._auth = firebase_admin.auth
+
+    @property
+    def enabled(self) -> bool:
+        """Firebase est-il utilisable sur ce serveur (SDK + configuration) ?"""
+        if not FIREBASE_AVAILABLE:
+            return False
+        return bool(
+            os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
+            or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+            or os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+            or os.environ.get("GCLOUD_PROJECT", "").strip()
+        )
+
+    def db(self):
+        self._initialize()
+        return self._db
+
+    # ------------------------------------------------------------------ auth
+    def verify_id_token(self, token: str) -> Dict[str, Any]:
+        """Vérifie un jeton Firebase ID et retourne ses decoded claims."""
+        self._initialize()
+        try:
+            return self._auth.verify_id_token(token)
+        except Exception as exc:
+            raise InvalidToken(f"Jeton Firebase invalide ou expiré: {exc}") from exc
+
+    # --------------------------------------------------------------- patients
+    def _patients_ref(self):
+        return self.db().collection("patients")
+
+    # --------------------------------------------------------- comptes Auth
+    def ensure_user_access(
+        self,
+        email: str,
+        password: Optional[str] = None,
+        display_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Crée (ou réinitialise) le compte Firebase Auth d'un patient.
+
+        Le mot de passe généré est destiné à être envoyé par email au patient :
+        il n'est jamais stocké en clair côté serveur (Firebase ne conserve que
+        son hash).
+
+        Returns:
+            ``{"email": ..., "password": ..., "created": bool}``
+        """
+        self._initialize()
+        email = normalize_email(email)
+        if not is_valid_email(email):
+            raise ValueError(f"Email patient invalide: {email!r}")
+
+        password = password or generate_password()
+
+        try:
+            user = self._auth.get_user_by_email(email)
+        except Exception:
+            user = None
+
+        if user is None:
+            self._auth.create_user(
+                email=email,
+                password=password,
+                email_verified=True,  # l'email est validé par l'envoi des accès
+                display_name=display_name or None,
+            )
+            created = True
+        else:
+            updates: Dict[str, Any] = {
+                "password": password,
+                "email_verified": True,
+            }
+            if display_name:
+                updates["display_name"] = display_name
+            self._auth.update_user(user.uid, **updates)
+            created = False
+
+        self._patients_ref().document(patient_doc_id(email)).set(
+            {
+                "email": email,
+                "accessCreatedAt": _now_iso(),
+                "accessUpdatedAt": _now_iso(),
+                "updatedAt": _now_iso(),
+            },
+            merge=True,
+        )
+
+        return {"email": email, "password": password, "created": created}
+
+    def has_user_access(self, email: str) -> bool:
+        """Le patient possède-t-il déjà un compte Firebase Auth ?"""
+        try:
+            self._initialize()
+            self._auth.get_user_by_email(normalize_email(email))
+            return True
+        except Exception:
+            return False
+
+    def mark_access_sent(self, email: str) -> None:
+        """Trace l'envoi des identifiants au patient."""
+        try:
+            self._patients_ref().document(patient_doc_id(email)).set(
+                {"accessSentAt": _now_iso(), "updatedAt": _now_iso()},
+                merge=True,
+            )
+        except Exception as exc:  # pragma: no cover
+            logger.error("Mise à jour accessSentAt impossible: %s", exc)
+
+    def list_patients(self) -> List[Dict[str, Any]]:
+        """Liste des patients connus avec un résumé de leurs rendez-vous."""
+        patients: List[Dict[str, Any]] = []
+        try:
+            for doc in self._patients_ref().stream():
+                data = doc.to_dict() or {}
+                appointments = self.list_appointments(doc.id)
+                upcoming = [
+                    appointment
+                    for appointment in appointments
+                    if appointment.get("status") != STATUS_CANCELLED
+                    and (appointment.get("start") or "") >= _now_iso()[:10]
+                ]
+                last_appointment = appointments[0] if appointments else None
+                patients.append(
+                    {
+                        "id": doc.id,
+                        "email": data.get("email", ""),
+                        "firstName": data.get("firstName", ""),
+                        "lastName": data.get("lastName", ""),
+                        "phone": data.get("phone", ""),
+                        "accessCreatedAt": data.get("accessCreatedAt"),
+                        "accessSentAt": data.get("accessSentAt"),
+                        "appointmentCount": len(appointments),
+                        "upcomingCount": len(upcoming),
+                        "lastAppointment": last_appointment,
+                    }
+                )
+        except Exception as exc:  # pragma: no cover
+            logger.error("Lecture de la liste des patients impossible: %s", exc)
+            return []
+
+        patients.sort(
+            key=lambda patient: patient.get("lastAppointment", {}).get("start") or "",
+            reverse=True,
+        )
+        return patients
+
+    def _appointment_ref(self, patient_id: str, appointment_id: str):
+        return (
+            self._patients_ref()
+            .document(patient_id)
+            .collection("appointments")
+            .document(appointment_id)
+        )
+
+    def upsert_patient(
+        self,
+        email: str,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        phone: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Crée ou met à jour la fiche patient (sans toucher au firebaseUid)."""
+        email = normalize_email(email)
+        if not is_valid_email(email):
+            raise ValueError(f"Email patient invalide: {email!r}")
+
+        doc_id = patient_doc_id(email)
+        ref = self._patients_ref().document(doc_id)
+        snapshot = ref.get()
+        data = snapshot.to_dict() if snapshot.exists else {}
+
+        payload: Dict[str, Any] = {
+            "email": email,
+            "updatedAt": _now_iso(),
+        }
+        if first_name:
+            payload["firstName"] = first_name
+        if last_name:
+            payload["lastName"] = last_name
+        if phone:
+            payload["phone"] = phone
+        if not snapshot.exists:
+            payload["createdAt"] = _now_iso()
+            payload["firebaseUid"] = None
+        elif first_name and not data.get("firstName"):
+            payload["firstName"] = first_name
+        elif last_name and not data.get("lastName"):
+            payload["lastName"] = last_name
+        elif phone and not data.get("phone"):
+            payload["phone"] = phone
+
+        ref.set(payload, merge=True)
+        return {"id": doc_id, **{**data, **payload}}
+
+    def find_patient_by_uid(self, uid: str) -> Optional[Dict[str, Any]]:
+        """Retrouve la fiche patient rattachée à un compte Firebase."""
+        if not uid:
+            return None
+        for doc in self._patients_ref().stream():
+            data = doc.to_dict() or {}
+            if data.get("firebaseUid") == uid:
+                return {"id": doc.id, **data}
+        return None
+
+    def claim_patient(self, email: str, uid: str) -> Dict[str, Any]:
+        """Rattache la fiche patient (par email) à un compte Firebase.
+
+        - Crée la fiche si le patient s'inscrit avant de prendre rendez-vous.
+        - Refuse si la fiche est déjà rattachée à un autre compte.
+        """
+        email = normalize_email(email)
+        if not is_valid_email(email):
+            raise ValueError(f"Email patient invalide: {email!r}")
+
+        doc_id = patient_doc_id(email)
+        ref = self._patients_ref().document(doc_id)
+        snapshot = ref.get()
+        data = snapshot.to_dict() if snapshot.exists else {}
+
+        current_uid = data.get("firebaseUid")
+        if current_uid and current_uid != uid:
+            raise PatientAlreadyLinked(
+                "Cette adresse est déjà rattachée à un autre compte."
+            )
+
+        payload = {
+            "email": email,
+            "firebaseUid": uid,
+            "updatedAt": _now_iso(),
+        }
+        if not snapshot.exists:
+            payload["createdAt"] = _now_iso()
+        ref.set(payload, merge=True)
+
+        return {"id": doc_id, **{**data, **payload}}
+
+    # ----------------------------------------------------------- rendez-vous
+    def save_appointment(
+        self,
+        email: str,
+        *,
+        appointment_id: Optional[str] = None,
+        title: str = "",
+        start: Any = None,
+        end: Any = None,
+        type: Optional[str] = None,
+        medium: Optional[str] = None,
+        lieu: Optional[str] = None,
+        duration: Optional[int] = None,
+        status: str = STATUS_PENDING,
+        description: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Enregistre (ou met à jour) un rendez-vous dans Firestore."""
+        email = normalize_email(email)
+        if not is_valid_email(email):
+            logger.warning("Rendez-vous sans email valide, ignoré: %r", email)
+            return None
+
+        details = parse_description(description)
+        patient = self.upsert_patient(
+            email,
+            first_name=details.get("firstName"),
+            last_name=details.get("lastName"),
+            phone=details.get("phone"),
+        )
+        patient_id = patient["id"]
+
+        appt_id = appointment_id or hashlib.sha1(
+            f"{email}|{start}|{title}".encode("utf-8")
+        ).hexdigest()[:20]
+
+        start_iso = _parse_calendar_datetime(start)
+        end_iso = _parse_calendar_datetime(end)
+
+        payload: Dict[str, Any] = {
+            "calendarEventId": appointment_id,
+            "title": title,
+            "start": start_iso,
+            "end": end_iso,
+            "type": type or details.get("type") or "",
+            "medium": medium or details.get("medium") or "",
+            "lieu": lieu or details.get("lieu") or "",
+            "duration": duration
+            or parse_duration_minutes(details.get("duration", ""))
+            or "",
+            "status": status,
+            "updatedAt": _now_iso(),
+        }
+
+        ref = self._appointment_ref(patient_id, appt_id)
+        snapshot = ref.get()
+        if not snapshot.exists:
+            payload["createdAt"] = _now_iso()
+        ref.set(payload, merge=True)
+
+        return {"id": appt_id, "patientId": patient_id, **payload}
+
+    def set_appointment_status(
+        self, email: str, calendar_event_id: str, status: str
+    ) -> bool:
+        """Met à jour le statut d'un rendez-vous (confirmé / annulé)."""
+        email = normalize_email(email)
+        if not is_valid_email(email) or not calendar_event_id:
+            return False
+        patient_id = patient_doc_id(email)
+        appt_ref = self._appointment_ref(patient_id, calendar_event_id)
+        snapshot = appt_ref.get()
+        if not snapshot.exists:
+            logger.info(
+                "Aucun rendez-vous Firestore pour %s / %s", email, calendar_event_id
+            )
+            return False
+        appt_ref.set(
+            {"status": status, "updatedAt": _now_iso()}, merge=True
+        )
+        return True
+
+    def list_appointments(self, patient_id: str) -> List[Dict[str, Any]]:
+        """Liste les rendez-vous d'un patient, du plus récent au plus ancien."""
+        appointments: List[Dict[str, Any]] = []
+        try:
+            query = (
+                self._patients_ref()
+                .document(patient_id)
+                .collection("appointments")
+            )
+            for doc in query.stream():
+                data = doc.to_dict() or {}
+                appointments.append({"id": doc.id, **data})
+        except Exception as exc:  # pragma: no cover
+            logger.error("Lecture des rendez-vous impossible: %s", exc)
+            return []
+
+        appointments.sort(key=lambda item: item.get("start") or "", reverse=True)
+        return appointments
+
+    def patient_space(self, patient: Dict[str, Any]) -> Dict[str, Any]:
+        """Construit la charge utile renvoyée au client (profil + rendez-vous)."""
+        patient_id = patient.get("id", "")
+        return {
+            "patient": {
+                "id": patient_id,
+                "email": patient.get("email", ""),
+                "firstName": patient.get("firstName", ""),
+                "lastName": patient.get("lastName", ""),
+                "phone": patient.get("phone", ""),
+                "createdAt": patient.get("createdAt"),
+            },
+            "appointments": self.list_appointments(patient_id),
+        }
+
+
+store = FirebaseStore()
+
+
+__all__ = [
+    "FirebaseStore",
+    "FirebaseUnavailable",
+    "InvalidToken",
+    "PatientAlreadyLinked",
+    "STATUS_CANCELLED",
+    "STATUS_CANCEL_REQUESTED",
+    "STATUS_CONFIRMED",
+    "STATUS_PENDING",
+    "is_valid_email",
+    "normalize_email",
+    "parse_description",
+    "parse_duration_minutes",
+    "patient_doc_id",
+    "store",
+]

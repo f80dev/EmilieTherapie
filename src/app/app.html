@@ -23,6 +23,11 @@
         <div style="line-height: 95%">Ressources <br>& questions</div>
       </button>
 
+      <a mat-button routerLink="/espace-patient" (click)="isMobileMenuOpen.set(false)">
+        <mat-icon>person</mat-icon>
+        Espace patient
+      </a>
+
       <button mat-flat-button color="accent"
               (click)="scrollTo('rdv'); isMobileMenuOpen.set(false); analytics.clickRdv('header-mobile-burger')" class="main-btn">
         <mat-icon>calendar_today</mat-icon>
@@ -49,6 +54,10 @@
   <button mat-button (click)="scrollTo('ressources'); isMobileMenuOpen.set(false)">
     <div style="line-height: 95%">Ressources <br>& questions</div>
   </button>
+  <a mat-button routerLink="/espace-patient" (click)="isMobileMenuOpen.set(false)">
+    <mat-icon>person</mat-icon>
+    Espace patient
+  </a>
   <button mat-button (click)="share()"><mat-icon>share</mat-icon>Partager</button>
   <button mat-flat-button color="accent"
           (click)="scrollTo('rdv'); isMobileMenuOpen.set(false); analytics.clickRdv('header-mobile-burger')" class="main-btn">
@@ -843,6 +852,7 @@
       <a href="#consultations">Consultations & tarifs</a>
       <a href="#ressources">Ressources & questions</a>
       <a href="#rdv">Prendre rendez-vous</a>
+      <a routerLink="/espace-patient">Mon espace patient</a>
     </div>
 
     <div class="footer-legal">

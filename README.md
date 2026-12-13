@@ -5,6 +5,22 @@ This project was generated using [Angular CLI](https://github.com/angular/angula
 La consultation de l'agenda et les création de tache se fait par le projet 
 à l'url : https://apitherapie.af10.fr"
 
+## Espace patient (Firebase)
+
+Le site dispose d'un **espace patient** (`/espace-patient`) où chaque patient
+retrouve l'historique de ses rendez-vous.
+
+- **Firebase Authentication** (email + mot de passe) : les identifiants du
+  patient sont **générés par le serveur et envoyés par email** à l'occasion
+  de son premier rendez-vous (pas d'inscription en ligne).
+- **Firestore** : stockage des patients et de leurs rendez-vous. Le navigateur
+  n'accède jamais directement à Firestore : tout passe par le proxy
+  (`/api/patient/*`), qui vérifie le jeton Firebase du patient.
+- Espace **admin** (`/admin` → onglet *Patients*) : liste des patients,
+  envoi / réinitialisation des identifiants.
+
+Installation et configuration : **[FIREBASE_SETUP.md](FIREBASE_SETUP.md)**.
+
 ## Development server
 
 To start a local development server, run:

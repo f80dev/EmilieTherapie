@@ -46,6 +46,12 @@ export const routes: Routes = [
   },
 
   {
+    path: 'espace-patient',
+    loadComponent: () =>
+      import('./espace-patient/espace-patient').then((m) => m.EspacePatient),
+  },
+
+  {
     path: 'psybot',
     loadComponent: () => import('./psybot/psybot').then((m) => m.Psybot),
   },

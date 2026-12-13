@@ -1,0 +1,26 @@
+.access-box {
+  background: #f5f0e8;
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin: 16px 0;
+
+  p {
+    margin: 0 0 8px;
+  }
+
+  p:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.password {
+  font-family: monospace;
+  font-size: 1.1rem;
+  letter-spacing: 0.5px;
+  color: #5d6e53;
+}
+
+.hint {
+  color: #685d52;
+  font-size: 0.85rem;
+}

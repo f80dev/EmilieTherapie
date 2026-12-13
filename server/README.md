@@ -15,7 +15,29 @@ Expose les endpoints Google Calendar / Tasks + admin + MCP + psybot.
 | POST | `/api/sendemail`                       | Envoi d'email SMTP (Ionos) |
 | GET  | `/api/admin/tokens`                    | Liste des tokens MCP |
 | POST | `/api/admin/tokens`                    | Crée un token MCP |
+| GET  | `/api/patient/health`                  | État de la configuration Firebase |
+| POST | `/api/patient/access`                  | Envoie/réinitialise les identifiants patient (admin) |
+| POST | `/api/patient/claim`                   | Rattache la fiche patient au compte Firebase connecté |
+| GET  | `/api/patient/me`                      | Profil + rendez-vous du patient connecté |
+| POST | `/api/patient/appointments/{id}/cancel` | Demande d'annulation d'un rendez-vous |
+| GET  | `/api/admin/patients`                  | Liste des patients (admin) |
 | ... | (cf. `unified_proxy.py` pour la liste complète) | |
+
+## Espace patient (Firebase)
+
+Les patients et leurs rendez-vous sont stockés dans **Firestore**, l'accès est
+géré par **Firebase Authentication** (email + mot de passe).
+
+- Le patient ne crée pas son compte : les identifiants sont **générés par le
+  serveur et envoyés par email** à l'occasion de son premier rendez-vous
+  (ou manuellement depuis l'espace admin).
+- Le client web n'accède jamais à Firestore : il appelle `/api/patient/*`
+  avec son jeton Firebase ID (`Authorization: Bearer <idToken>`).
+- Module de stockage : `firebase_store.py` (SDK Admin).
+- Import de l'historique existant : `backfill_firestore.py`.
+- Tests : `test_firebase_store.py`, `test_patient_api.py`.
+
+Configuration complète : `../FIREBASE_SETUP.md`.
 
 ## Psybot
 

@@ -1,6 +1,7 @@
 # Standalone proxy: Calendar busy slots + Tasks creation
 # Uses google-api-python-client for Google Calendar and Tasks APIs
 import datetime
+import hmac
 import json
 import os
 import re
@@ -14,11 +15,27 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
+
+# Espace patient : persistance Firebase (Authentication + Firestore)
+from firebase_store import (
+    STATUS_CANCELLED,
+    STATUS_CANCEL_REQUESTED,
+    STATUS_CONFIRMED,
+    STATUS_PENDING,
+    FirebaseUnavailable,
+    InvalidToken,
+    PatientAlreadyLinked,
+    generate_password,
+    is_valid_email,
+    normalize_email,
+    parse_description,
+    store as firebase_store,
+)
 
 SCOPES = [
     "https://www.googleapis.com/auth/calendar",
@@ -48,6 +65,11 @@ ALLOWED_REFERERS = [".github.io", "netlify.app", "vercel.app", "cloudflarepages.
 
 EMAIL="pommier.therapeute@gmail.com"
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8080")
+# URL publique du site (front Angular) : sert aux liens des emails
+SITE_URL = os.environ.get("SITE_URL", "https://emiliepommier.fr")
+# Mot de passe de l'espace admin (API /api/admin/*). À changer en production
+# via la variable d'environnement ADMIN_PASSWORD.
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "lapin123")
 app = FastAPI()
 
 # Add CORS middleware
@@ -368,6 +390,22 @@ def add_to_calendar(body: dict[str, str]) -> dict[str, Any]:
 
     event_id = result.get('id')
 
+    # Persistance Firestore du rendez-vous (espace patient).
+    # Une panne Firestore ne doit jamais faire échouer la demande de RDV.
+    try:
+        firebase_store.save_appointment(
+            email,
+            appointment_id=event_id,
+            title=title,
+            start=start_time,
+            end=end_time,
+            type=seance_type,
+            status=STATUS_PENDING,
+            description=description,
+        )
+    except Exception as exc:
+        logger.error("Écriture Firestore du rendez-vous impossible: %s", exc)
+
     # Ajouter les liens de confirmation et d'annulation à la description
     confirm_link = f"{BASE_URL}/api/calendar/confirm/{event_id}"
     cancel_link = f"{BASE_URL}/api/calendar/events/{event_id}"
@@ -451,11 +489,32 @@ def confirm_event(body: dict[str, str]) -> dict[str, Any]:
 
     logger.info(f"Événement confirmé: {body.get('event_id')}")
 
+    # Passage du rendez-vous en "confirmé" dans Firestore (espace patient)
+    try:
+        description = event.get("description", "")
+        email_match = re.search(r'Email:\s*([^\n]+)', description)
+        client_email = email_match.group(1).strip() if email_match else None
+        if client_email:
+            firebase_store.set_appointment_status(
+                client_email, body.get("event_id"), STATUS_CONFIRMED
+            )
+    except Exception as exc:
+        logger.error("Mise à jour Firestore (confirmation) impossible: %s", exc)
+
     # Envoyer l'email de confirmation
 
     email_subject = body.get("email_subject")
     email_body = body.get("email_body")
     send_email_smtp(body.get("dest_email"), email_subject, email_body, is_html=True)
+
+    # Premier rendez-vous : envoyer les identifiants de l'espace patient
+    try:
+        details = firebase_store.parse_description(event.get("description", ""))
+        client_email = details.get("email") or body.get("dest_email")
+        if client_email and not firebase_store.has_user_access(client_email):
+            send_patient_access(client_email, details.get("firstName", ""))
+    except Exception as exc:
+        logger.error("Envoi des accès espace patient impossible: %s", exc)
 
     return {"status": "confirmed", "eventId": body.get("event_id")}
 
@@ -482,6 +541,15 @@ def delete_event(event_id: str,body: dict[str, str]) -> dict[str, Any]:
         # Supprimer l'événement
         service.events().delete(calendarId=EMAIL, eventId=event_id).execute()
         logger.info(f"Événement supprimé: {event_id}")
+
+        # Marquer le rendez-vous comme annulé dans Firestore (espace patient)
+        try:
+            if client_email:
+                firebase_store.set_appointment_status(
+                    client_email, event_id, STATUS_CANCELLED
+                )
+        except Exception as exc:
+            logger.error("Mise à jour Firestore (annulation) impossible: %s", exc)
 
         # Envoyer un email d'annulation au client
         if client_email and "@" in client_email:
@@ -796,6 +864,249 @@ def mcp_info() -> dict[str, Any]:
             for t in tools
         ],
     }
+
+
+# ---------------------------------------------------------------------------
+# Espace patient — accès par email + mot de passe envoyé au patient
+#
+# Le patient ne crée pas son compte : Emilie (ou l'administrateur) lui envoie
+# ses identifiants par email à l'occasion de son premier rendez-vous.
+# Le compte est créé côté serveur via le SDK Admin (Firebase Authentication),
+# le mot de passe n'est donc jamais stocké en clair.
+# ---------------------------------------------------------------------------
+
+ACCESS_EMAIL_TEMPLATE = """<!DOCTYPE html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Votre espace patient</title></head>
+<body style="font-family: Georgia, 'Times New Roman', serif; color:#3e3931; background:#fdfcfa; margin:0; padding:24px;">
+  <div style="max-width:600px; margin:0 auto; background:#ffffff; border-radius:12px; padding:32px; border:1px solid #ebe3d5;">
+    <h1 style="color:#5d6e53; font-weight:500;">Bonjour {firstname},</h1>
+    <p>Votre espace patient est disponible. Il vous permet de retrouver
+       l'historique de vos rendez-vous avec moi.</p>
+
+    <p>Voici vos identifiants de connexion :</p>
+
+    <div style="background:#f5f0e8; border-radius:10px; padding:20px; margin:20px 0;">
+      <p style="margin:0 0 10px;"><strong>Adresse email</strong><br>
+         <span style="font-family: monospace; font-size:18px;">{email}</span></p>
+      <p style="margin:0;"><strong>Mot de passe</strong><br>
+         <span style="font-family: monospace; font-size:18px;">{password}</span></p>
+    </div>
+
+    <p><a href="{link}" style="display:inline-block; background:#5d6e53; color:#ffffff;
+       padding:12px 22px; border-radius:8px; text-decoration:none;">Accéder à mon espace patient</a></p>
+
+    <p style="color:#685d52; font-size:14px;">Vos identifiants sont personnels : ne les
+       communiquez à personne. Vous pouvez changer votre mot de passe à tout moment
+       depuis l'espace patient (lien « mot de passe oublié »).</p>
+    <p style="color:#685d52; font-size:14px;">Vos rendez-vous et vos données de santé sont
+       confidentiels et ne sont jamais partagés.</p>
+    <p style="color:#685d52; font-size:14px;">À bientôt,<br>Émilie Pommier</p>
+  </div>
+</body>
+</html>
+"""
+
+
+def build_access_email(first_name: str, email: str, password: str) -> tuple[str, str]:
+    """Construit le sujet et le corps HTML de l'email d'accès à l'espace patient."""
+    firstname = (first_name or "").strip() or "bonjour"
+    subject = "Votre accès à l'espace patient"
+    body = ACCESS_EMAIL_TEMPLATE.format(
+        firstname=firstname,
+        email=email,
+        password=password,
+        link=f"{SITE_URL.rstrip('/')}/espace-patient",
+    )
+    return subject, body
+
+
+def send_patient_access(
+    email: str, first_name: str = "", force: bool = False
+) -> Dict[str, Any]:
+    """Crée les accès du patient et lui envoie ses identifiants par email.
+
+    Sans ``force``, l'opération est sans effet si le patient possède déjà un
+    compte (les accès ne sont renvoyés que sur demande explicite).
+    """
+    email = normalize_email(email)
+    if not is_valid_email(email):
+        raise ValueError(f"Email patient invalide: {email!r}")
+
+    if not force and firebase_store.has_user_access(email):
+        return {"status": "already_exists", "email": email}
+
+    result = firebase_store.ensure_user_access(email, display_name=first_name)
+    subject, body = build_access_email(first_name, email, result["password"])
+    send_email_smtp(email, subject, body, is_html=True)
+    firebase_store.mark_access_sent(email)
+    logger.info("Accès espace patient envoyé à %s", email)
+    return {
+        "status": "sent",
+        "email": email,
+        "password": result["password"],
+        "created": result["created"],
+    }
+
+
+def _require_admin(x_admin_password: str | None = Header(default=None)) -> None:
+    """Authentification de l'espace admin (en-tête `X-Admin-Password`)."""
+    if not x_admin_password or not hmac.compare_digest(
+        x_admin_password, ADMIN_PASSWORD
+    ):
+        raise HTTPException(status_code=401, detail="Authentification admin requise")
+
+
+@app.get("/api/patient/health")
+def patient_health() -> dict[str, Any]:
+    """État de la configuration Firebase côté serveur."""
+    return {"status": "ok", "firebase": firebase_store.enabled}
+
+
+@app.get("/api/admin/patients")
+def admin_list_patients(
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Liste des patients enregistrés et de leurs rendez-vous (espace admin)."""
+    _require_admin(x_admin_password)
+    return {"patients": firebase_store.list_patients()}
+
+
+@app.post("/api/patient/access")
+def admin_send_patient_access(
+    body: dict[str, Any],
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Envoie (ou réinitialise) les identifiants de l'espace patient.
+
+    Body :
+        ``{"email": "...", "first_name": "...", "reset": false}``
+
+    ``reset: true`` génère un nouveau mot de passe et renvoie les accès même
+    si le patient avait déjà un compte.
+    """
+    _require_admin(x_admin_password)
+    email = normalize_email(str(body.get("email", "")))
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Email patient invalide")
+    first_name = str(body.get("first_name") or body.get("firstName") or "")
+    force = bool(body.get("reset"))
+
+    try:
+        return send_patient_access(email, first_name, force=force)
+    except FirebaseUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Envoi des accès impossible: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+def _require_patient(authorization: str | None = Header(default=None)) -> Dict[str, Any]:
+    """Vérifie le jeton Firebase ID et retourne ses claims (uid, email...)."""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=401,
+            detail="Authentification Firebase requise (en-tête Authorization: Bearer <idToken>)",
+        )
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        claims = firebase_store.verify_id_token(token)
+    except InvalidToken as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except FirebaseUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    if not claims.get("email"):
+        raise HTTPException(status_code=403, detail="Compte Firebase sans email")
+    if not claims.get("email_verified"):
+        raise HTTPException(
+            status_code=403,
+            detail="Adresse email non vérifiée : merci de valider le lien reçu par email.",
+        )
+    return claims
+
+
+@app.get("/api/patient/health")
+def patient_health() -> dict[str, Any]:
+    """État de la configuration Firebase côté serveur."""
+    return {"status": "ok", "firebase": firebase_store.enabled}
+
+
+@app.post("/api/patient/claim")
+def patient_claim(
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Rattache la fiche patient (identifiée par l'email) au compte Firebase.
+
+    À appeler juste après inscription ou connexion : si le patient avait déjà
+    pris des rendez-vous avec cette adresse, il les retrouve immédiatement.
+    """
+    claims = _require_patient(authorization)
+    email = normalize_email(claims.get("email", ""))
+    uid = claims.get("uid", "")
+
+    try:
+        patient = firebase_store.claim_patient(email, uid)
+    except PatientAlreadyLinked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return firebase_store.patient_space(patient)
+
+
+@app.get("/api/patient/me")
+def patient_me(
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Retourne le profil du patient authentifié et ses rendez-vous."""
+    claims = _require_patient(authorization)
+    uid = claims.get("uid", "")
+    email = normalize_email(claims.get("email", ""))
+
+    patient = firebase_store.find_patient_by_uid(uid)
+    if not patient:
+        try:
+            patient = firebase_store.claim_patient(email, uid)
+        except PatientAlreadyLinked as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return firebase_store.patient_space(patient)
+
+
+@app.post("/api/patient/appointments/{appointment_id}/cancel")
+def patient_cancel_appointment(
+    appointment_id: str,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Demande d'annulation d'un rendez-vous.
+
+    Le rendez-vous passe en `cancel_requested` : il reste visible dans
+    l'espace admin (agenda) pour qu'Emilie puisse valider l'annulation, qui
+    bascule alors le rendez-vous en `cancelled`.
+    """
+    claims = _require_patient(authorization)
+    uid = claims.get("uid", "")
+    patient = firebase_store.find_patient_by_uid(uid)
+    if not patient:
+        raise HTTPException(status_code=404, detail="Aucune fiche patient")
+
+    appointments = firebase_store.list_appointments(patient.get("id", ""))
+    target = next((a for a in appointments if a.get("id") == appointment_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="Rendez-vous introuvable")
+    if target.get("status") == STATUS_CANCELLED:
+        return {"status": STATUS_CANCELLED, "appointmentId": appointment_id}
+
+    email = normalize_email(claims.get("email", ""))
+    firebase_store.set_appointment_status(
+        email, appointment_id, STATUS_CANCEL_REQUESTED
+    )
+    return {"status": STATUS_CANCEL_REQUESTED, "appointmentId": appointment_id}
 
 
 if __name__ == "__main__":

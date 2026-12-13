@@ -24,7 +24,7 @@ import { VerticalCard } from './vertical-card/vertical-card';
 import { ScreenService } from './screen.service';
 import { AnalyticsService } from './analytics.service';
 import { dateToStr, read_email_template } from '../main';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 
 interface BusySlot {
   time: string;
@@ -93,6 +93,7 @@ const SITE_VERSION = packageJson.version;
     MatSelectModule,
     MatDialogModule,
     VerticalCard,
+    RouterLink,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',

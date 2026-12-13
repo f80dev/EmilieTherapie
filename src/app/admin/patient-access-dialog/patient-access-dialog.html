@@ -1,0 +1,40 @@
+<h2 mat-dialog-title>Accès à l'espace patient</h2>
+
+<mat-dialog-content>
+  @if (data.sent) {
+    <p>
+      Les identifiants ont été envoyés par email à
+      <strong>{{ data.email }}</strong
+      >.
+    </p>
+  } @else {
+    <p>
+      Le compte <strong>{{ data.email }}</strong> existe déjà : aucun email n'a été envoyé.
+    </p>
+  }
+
+  <div class="access-box">
+    <p><strong>Adresse email</strong><br />{{ data.email }}</p>
+    @if (data.password) {
+      <p>
+        <strong>Mot de passe</strong><br />
+        <span class="password">{{ data.password }}</span>
+      </p>
+    }
+  </div>
+
+  <p class="hint">
+    Conservez ce mot de passe : il n'est stocké nulle part en clair et ne peut pas être récupéré
+    ensuite. En cas de perte, utilisez « Réinitialiser le mot de passe » pour en générer un nouveau.
+  </p>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  @if (data.password) {
+    <button mat-stroked-button (click)="copyPassword()">
+      <mat-icon>content_copy</mat-icon>
+      Copier le mot de passe
+    </button>
+  }
+  <button mat-flat-button color="primary" (click)="close()">Fermer</button>
+</mat-dialog-actions>

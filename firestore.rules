@@ -1,0 +1,42 @@
+rules_version = '2';
+
+// ---------------------------------------------------------------------------
+// EmilieTherapie — règles Firestore
+//
+// L'espace patient n'utilise JAMAIS Firestore directement depuis le
+// navigateur : toutes les lectures/écritures passent par le proxy FastAPI
+// (server/unified_proxy.py) qui utilise le SDK Admin (Firebase Admin).
+// Le SDK Admin contourne ces règles.
+//
+// On interdit donc explicitement tout accès client : même en cas de fuite
+// de la clé API Firebase (qui n'est pas un secret), aucune donnée patient
+// n'est accessible depuis le web.
+//
+// Déploiement :
+//   firebase deploy --only firestore:rules
+// ---------------------------------------------------------------------------
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Aucune lecture ni écriture depuis le client.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // (décommenter pour un accès client direct, à condition d'ajouter
+    //  une vérification du jeton Firebase + du patient connecté)
+    //
+    // match /patients/{patientId} {
+    //   allow read: if request.auth != null
+    //                && request.auth.token.firebase.sign_in_provider == 'password'
+    //                && resource.data.firebaseUid == request.auth.uid;
+    //   allow write: if false;
+    //
+    //   match /appointments/{appointmentId} {
+    //     allow read: if request.auth != null
+    //                  && get(/databases/$(database)/documents/patients/$(patientId)).data.firebaseUid == request.auth.uid;
+    //     allow write: if false;
+    //   }
+    // }
+  }
+}

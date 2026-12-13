@@ -1,0 +1,292 @@
+<div class="espace-patient">
+  <header class="ep-header">
+    <button mat-icon-button class="back-btn" routerLink="/" aria-label="Retour à l'accueil">
+      <mat-icon>arrow_back</mat-icon>
+    </button>
+    <h1>Mon espace patient</h1>
+  </header>
+
+  <div class="ep-container">
+    <!-- Firebase non configuré -->
+    @if (!configured()) {
+      <mat-card class="ep-card ep-info">
+        <mat-card-header>
+          <mat-icon mat-card-avatar class="ep-avatar warning">info</mat-icon>
+          <mat-card-title>Espace patient non configuré</mat-card-title>
+        </mat-card-header>
+        <mat-card-content>
+          <p>
+            La configuration Firebase est manquante. Renseignez vos clés dans
+            <code>src/environments/environment.prod.ts</code> puis rebuildz le site (voir
+            <code>FIREBASE_SETUP.md</code>).
+          </p>
+          @if (initError()) {
+            <p class="ep-error">{{ initError() }}</p>
+          }
+        </mat-card-content>
+      </mat-card>
+    } @else if (!ready()) {
+      <div class="ep-loading">
+        <mat-spinner diameter="40"></mat-spinner>
+      </div>
+    } @else if (!user()) {
+      <!-- Connexion -->
+      <mat-card class="ep-card">
+        <mat-card-header>
+          <mat-icon mat-card-avatar class="ep-avatar">person</mat-icon>
+          <mat-card-title>Me connecter</mat-card-title>
+          <mat-card-subtitle> Retrouvez l’historique de vos rendez-vous. </mat-card-subtitle>
+        </mat-card-header>
+
+        <mat-card-content>
+          <p class="ep-hint ep-intro">
+            Vos identifiants (adresse email et mot de passe) vous ont été envoyés par email à
+            l’occasion de votre premier rendez-vous. Ils sont personnels : ne les communiquez à
+            personne.
+          </p>
+
+          <form (ngSubmit)="submit()" class="ep-form">
+            <mat-form-field appearance="outline" class="ep-field">
+              <mat-label>Adresse email</mat-label>
+              <input
+                matInput
+                type="email"
+                name="email"
+                autocomplete="email"
+                required
+                [ngModel]="email()"
+                (ngModelChange)="email.set($event)"
+              />
+              <mat-icon matSuffix>mail</mat-icon>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="ep-field">
+              <mat-label>Mot de passe</mat-label>
+              <input
+                matInput
+                type="password"
+                name="password"
+                autocomplete="current-password"
+                required
+                [ngModel]="password()"
+                (ngModelChange)="password.set($event)"
+              />
+              <mat-icon matSuffix>lock</mat-icon>
+            </mat-form-field>
+
+            @if (error()) {
+              <p class="ep-error" role="alert">
+                <mat-icon inline>error_outline</mat-icon>
+                {{ error() }}
+              </p>
+            }
+            @if (notice()) {
+              <p class="ep-notice" role="status">
+                <mat-icon inline>info</mat-icon>
+                {{ notice() }}
+              </p>
+            }
+
+            <button
+              mat-flat-button
+              color="primary"
+              type="submit"
+              class="ep-submit"
+              [disabled]="loading()"
+            >
+              @if (loading()) {
+                <mat-spinner diameter="20"></mat-spinner>
+              } @else {
+                Se connecter
+              }
+            </button>
+
+            <button type="button" mat-button class="ep-link" (click)="forgotPassword()">
+              Mot de passe oublié ?
+            </button>
+          </form>
+        </mat-card-content>
+      </mat-card>
+    } @else {
+      <!-- Espace connecté -->
+      <div class="ep-account">
+        <span class="ep-email">{{ user()!.email }}</span>
+        <button mat-stroked-button (click)="logout()">
+          <mat-icon>logout</mat-icon>
+          Déconnexion
+        </button>
+      </div>
+
+      @if (!emailVerified()) {
+        <mat-card class="ep-card ep-info">
+          <mat-card-header>
+            <mat-icon mat-card-avatar class="ep-avatar warning">mark_email_unread</mat-icon>
+            <mat-card-title>Vérifiez votre adresse email</mat-card-title>
+          </mat-card-header>
+          <mat-card-content>
+            <p>
+              Pour protéger vos données, l’accès à votre historique nécessite la validation de votre
+              adresse email. Contactez Emilie pour recevoir vos identifiants.
+            </p>
+            @if (notice()) {
+              <p class="ep-notice">{{ notice() }}</p>
+            }
+            @if (error()) {
+              <p class="ep-error">{{ error() }}</p>
+            }
+            <div class="ep-actions">
+              <button
+                mat-flat-button
+                color="primary"
+                (click)="checkVerification()"
+                [disabled]="loading()"
+              >
+                Vérifier mon email
+              </button>
+            </div>
+          </mat-card-content>
+        </mat-card>
+      } @else {
+        @if (error()) {
+          <p class="ep-error" role="alert">
+            <mat-icon inline>error_outline</mat-icon>
+            {{ error() }}
+          </p>
+        }
+
+        @if (loadingSpace()) {
+          <div class="ep-loading">
+            <mat-spinner diameter="40"></mat-spinner>
+          </div>
+        } @else if (space(); as data) {
+          <mat-card class="ep-card ep-profile">
+            <mat-card-header>
+              <mat-icon mat-card-avatar class="ep-avatar">badge</mat-icon>
+              <mat-card-title>{{ patientName() }}</mat-card-title>
+              <mat-card-subtitle>{{ data.patient.email }}</mat-card-subtitle>
+            </mat-card-header>
+            @if (data.patient.phone) {
+              <mat-card-content>
+                <p>
+                  <mat-icon inline>call</mat-icon>
+                  {{ data.patient.phone }}
+                </p>
+              </mat-card-content>
+            }
+          </mat-card>
+
+          <!-- Rendez-vous à venir -->
+          <section class="ep-section">
+            <h2>Mes prochains rendez-vous</h2>
+            @if (upcoming().length === 0) {
+              <p class="ep-empty">
+                Aucun rendez-vous à venir. Vous pouvez en prendre un depuis la page d’accueil.
+              </p>
+            } @else {
+              <div class="ep-list">
+                @for (appointment of upcoming(); track appointment.id) {
+                  <mat-card class="ep-card ep-appointment">
+                    <div class="ep-appointment-head">
+                      <div>
+                        <div class="ep-date">{{ formatDate(appointment.start) }}</div>
+                        <div class="ep-time">{{ formatRange(appointment) }}</div>
+                      </div>
+                      <span class="ep-status" [class]="statusClass(appointment.status)">
+                        {{ statusLabel(appointment.status) }}
+                      </span>
+                    </div>
+                    <mat-divider></mat-divider>
+                    <div class="ep-details">
+                      @if (appointment.type) {
+                        <span><mat-icon inline>category</mat-icon> {{ appointment.type }}</span>
+                      }
+                      @if (mediumLabel(appointment)) {
+                        <span
+                          ><mat-icon inline>videocam</mat-icon> {{ mediumLabel(appointment) }}</span
+                        >
+                      }
+                      @if (durationLabel(appointment)) {
+                        <span
+                          ><mat-icon inline>schedule</mat-icon>
+                          {{ durationLabel(appointment) }}</span
+                        >
+                      }
+                    </div>
+                    @if (appointment.status === 'pending') {
+                      <p class="ep-hint">
+                        Votre demande a bien été reçue, Emilie vous contacte sous 24 à 48 h pour la
+                        confirmer.
+                      </p>
+                    }
+                    @if (appointment.status === 'cancel_requested') {
+                      <p class="ep-hint">Votre demande d’annulation a été transmise.</p>
+                    }
+                    @if (appointment.status === 'confirmed' && cancellingId() !== appointment.id) {
+                      <button
+                        mat-stroked-button
+                        class="ep-cancel"
+                        (click)="requestCancel(appointment)"
+                      >
+                        Demander l’annulation
+                      </button>
+                    }
+                  </mat-card>
+                }
+              </div>
+            }
+          </section>
+
+          <!-- Historique -->
+          <section class="ep-section">
+            <h2>Mes rendez-vous passés</h2>
+            @if (past().length === 0) {
+              <p class="ep-empty">Aucun rendez-vous passé pour le moment.</p>
+            } @else {
+              <div class="ep-list">
+                @for (appointment of past(); track appointment.id) {
+                  <mat-card class="ep-card ep-appointment past">
+                    <div class="ep-appointment-head">
+                      <div>
+                        <div class="ep-date">{{ formatDate(appointment.start) }}</div>
+                        <div class="ep-time">{{ formatRange(appointment) }}</div>
+                      </div>
+                      <span class="ep-status" [class]="statusClass(appointment.status)">
+                        {{ statusLabel(appointment.status) }}
+                      </span>
+                    </div>
+                    <mat-divider></mat-divider>
+                    <div class="ep-details">
+                      @if (appointment.type) {
+                        <span><mat-icon inline>category</mat-icon> {{ appointment.type }}</span>
+                      }
+                      @if (mediumLabel(appointment)) {
+                        <span
+                          ><mat-icon inline>videocam</mat-icon> {{ mediumLabel(appointment) }}</span
+                        >
+                      }
+                      @if (durationLabel(appointment)) {
+                        <span
+                          ><mat-icon inline>schedule</mat-icon>
+                          {{ durationLabel(appointment) }}</span
+                        >
+                      }
+                    </div>
+                  </mat-card>
+                }
+              </div>
+            }
+          </section>
+        } @else {
+          <mat-card class="ep-card ep-info">
+            <mat-card-content>
+              <p>Aucun rendez-vous associé à ce compte pour le moment.</p>
+              <button mat-flat-button color="primary" (click)="goHome()">
+                Prendre rendez-vous
+              </button>
+            </mat-card-content>
+          </mat-card>
+        }
+      }
+    }
+  </div>
+</div>

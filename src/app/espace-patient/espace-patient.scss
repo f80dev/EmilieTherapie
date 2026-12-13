@@ -1,0 +1,241 @@
+@use '../shared';
+
+/* --------------------------------------------------------------- shell */
+.espace-patient {
+  min-height: 100vh;
+  background: var(--primary-50);
+  padding: 0 20px 64px;
+}
+
+.ep-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 24px 0 8px;
+
+  h1 {
+    font-family: 'Playfair Display', serif;
+    font-weight: 500;
+    font-size: 2rem;
+    color: var(--primary-700);
+    margin: 0;
+  }
+}
+
+.ep-container {
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+/* --------------------------------------------------------------- cards */
+.ep-card {
+  margin: 16px 0;
+  padding: 8px 4px;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.06);
+}
+
+.ep-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-100);
+  color: var(--primary-700);
+  border-radius: 50%;
+
+  &.warning {
+    background: var(--secondary-200);
+    color: var(--warm-medium);
+  }
+}
+
+.ep-info {
+  background: var(--secondary-50);
+}
+
+/* ---------------------------------------------------------------- form */
+.ep-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ep-field {
+  width: 100%;
+}
+
+.ep-submit {
+  margin-top: 8px;
+  height: 48px;
+
+  mat-spinner {
+    display: inline-block;
+  }
+}
+
+.ep-link {
+  align-self: center;
+  margin-top: 4px;
+}
+
+/* -------------------------------------------------------------- messages */
+.ep-error {
+  color: #b3261e;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.ep-notice {
+  color: var(--primary-700);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.ep-hint {
+  color: var(--warm-light);
+  font-size: 0.9rem;
+  margin: 8px 0 0;
+}
+
+.ep-intro {
+  margin: 0 0 20px;
+}
+
+.ep-empty {
+  color: var(--warm-light);
+  font-style: italic;
+}
+
+/* -------------------------------------------------------------- account */
+.ep-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 0;
+}
+
+.ep-email {
+  color: var(--warm-medium);
+  font-size: 0.95rem;
+}
+
+/* ---------------------------------------------------------- appointments */
+.ep-section {
+  margin-top: 32px;
+
+  h2 {
+    font-family: 'Playfair Display', serif;
+    font-weight: 500;
+    font-size: 1.4rem;
+    color: var(--primary-700);
+    margin-bottom: 8px;
+  }
+}
+
+.ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ep-appointment {
+  border-left: 4px solid var(--primary-300);
+
+  &.past {
+    border-left-color: var(--secondary-300);
+    opacity: 0.92;
+  }
+}
+
+.ep-appointment-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px 12px;
+}
+
+.ep-date {
+  font-weight: 600;
+  color: var(--primary-800);
+}
+
+.ep-time {
+  color: var(--warm-light);
+  font-size: 0.9rem;
+}
+
+.ep-status {
+  font-size: 0.78rem;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--secondary-100);
+  color: var(--warm-medium);
+  white-space: nowrap;
+
+  &.status-confirmed {
+    background: var(--primary-100);
+    color: var(--primary-800);
+  }
+
+  &.status-pending {
+    background: var(--secondary-200);
+    color: var(--warm-dark);
+  }
+
+  &.status-cancel-requested {
+    background: #fff3cd;
+    color: #7a5b00;
+  }
+
+  &.status-cancelled {
+    background: #f7e3e1;
+    color: #8c2f26;
+  }
+}
+
+.ep-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 12px 8px 4px;
+  color: var(--warm-medium);
+  font-size: 0.9rem;
+
+  span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+
+.ep-cancel {
+  margin: 12px 8px 8px;
+}
+
+.ep-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.ep-loading {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+
+@media (max-width: 600px) {
+  .ep-header h1 {
+    font-size: 1.5rem;
+  }
+}
