@@ -55,5 +55,8 @@ google_token.json
 google_account*.json
 server/.env
 
+# Compte de service Firebase (espace patient) — JAMAIS versionner
+firebase-service-account*.json
+*service-account*.json
 /server/sitewebprincipal-3d2b451b6b63.json
 server/__pycache__/

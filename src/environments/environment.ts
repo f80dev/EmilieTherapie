@@ -1,20 +1,19 @@
 /**
  * Configuration de développement.
  *
- * ⚠️ Remplacez les valeurs `firebase` par celles de votre projet Firebase
- *    (Console Firebase > Paramètres du projet > Vos applications > Web).
- *    Voir FIREBASE_SETUP.md à la racine du dépôt.
+ * Même configuration Firebase que la production (projet
+ * `emilietherapie-46a79`) : voir FIREBASE_SETUP.md.
  */
 export const environment = {
   production: false,
-  /** URL du proxy FastAPI (server/unified_proxy.py) */
+  /** URL du proxy FastAPI (server/unified_proxy.py) en local */
   apiBaseUrl: 'http://localhost:8080',
   firebase: {
     apiKey: 'VOTRE_API_KEY',
-    authDomain: 'VOTRE-PROJET.firebaseapp.com',
-    projectId: 'VOTRE-PROJET',
-    storageBucket: 'VOTRE-PROJET.appspot.com',
-    messagingSenderId: '000000000000',
-    appId: '1:000000000000:web:0000000000000000',
+    authDomain: 'emilietherapie-46a79.firebaseapp.com',
+    projectId: 'emilietherapie-46a79',
+    storageBucket: 'emilietherapie-46a79.firebasestorage.app',
+    messagingSenderId: '764328900395',
+    appId: '1:764328900395:web:VOTRE_APP_ID',
   },
 };

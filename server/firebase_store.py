@@ -75,12 +75,14 @@ logger = logging.getLogger(__name__)
 
 try:  # firebase-admin est optionnel : le proxy doit démarrer même sans Firebase
     import firebase_admin
+    from firebase_admin import auth as fb_auth
     from firebase_admin import credentials as fb_credentials
     from firebase_admin import firestore as fb_firestore
 
     FIREBASE_AVAILABLE = True
 except Exception as exc:  # pragma: no cover
     firebase_admin = None  # type: ignore[assignment]
+    fb_auth = None  # type: ignore[assignment]
     fb_credentials = None  # type: ignore[assignment]
     fb_firestore = None  # type: ignore[assignment]
     FIREBASE_AVAILABLE = False
@@ -258,7 +260,7 @@ class FirebaseStore:
             self._db = fb_firestore.client(database=database_id)
         else:
             self._db = fb_firestore.client()
-        self._auth = firebase_admin.auth
+        self._auth = fb_auth
 
     @property
     def enabled(self) -> bool:
