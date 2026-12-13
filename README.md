@@ -18,8 +18,23 @@ retrouve l'historique de ses rendez-vous.
   (`/api/patient/*`), qui vérifie le jeton Firebase du patient.
 - Espace **admin** (`/admin` → onglet *Patients*) : liste des patients,
   fiche détaillée (rendez-vous, notes internes, recommandations de lecture,
-  prompts), annulation d'un rendez-vous, envoi de messages, envoi /
-  réinitialisation des identifiants.
+  prompts, suivi du chat IA), annulation d'un rendez-vous, envoi de messages,
+  envoi / réinitialisation des identifiants.
+
+### Chat IA (DeepSeek)
+
+Dans l'espace patient, une section **« Parler avec l'assistant »** permet
+d'échanger avec une IA **DeepSeek** :
+
+- le **prompt du thérapeute** attaché au patient est injecté au début de la
+  conversation ;
+- la conversation est **enregistrée dans Firestore** ;
+- la durée et la quantité d'échange sont **suivies et visibles dans l'espace
+  admin** ;
+- la thérapeute peut **fixer une durée maximale de conversation** : au-delà,
+  le patient est invité à prendre rendez-vous en présentiel.
+
+Activation : `DEEPSEEK_API_KEY` côté serveur (voir `FIREBASE_SETUP.md`).
 
 Installation et configuration : **[FIREBASE_SETUP.md](FIREBASE_SETUP.md)**.
 

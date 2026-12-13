@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from './auth.service';
+import { ChatMessage, ChatStats } from '../core/patient.service';
 
 /** Résumé d'un patient (liste de l'espace admin). */
 export interface PatientSummary {
@@ -72,6 +73,10 @@ export interface AdminPatientDetail {
   notes: AdminNote[];
   recommendations: AdminRecommendation[];
   prompts: AdminPrompt[];
+  chat?: {
+    messages: ChatMessage[];
+    stats: ChatStats;
+  };
 }
 
 /**
@@ -199,6 +204,41 @@ export class PatientAdminService {
       this.http.post<{ status: string; email: string; password?: string }>(
         '/api/patient/access',
         { email, first_name: firstName, reset },
+        { headers: this.headers() },
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ chat IA
+  /** Conversation IA du patient + métriques. */
+  getChat(patientId: string): Promise<{ messages: ChatMessage[]; stats: ChatStats }> {
+    return firstValueFrom(
+      this.http.get<{ messages: ChatMessage[]; stats: ChatStats }>(
+        `/api/admin/patients/${encodeURIComponent(patientId)}/chat`,
+        { headers: this.headers() },
+      ),
+    );
+  }
+
+  /** Fixe la durée maximale de conversation et/ou ferme la conversation. */
+  setChatSettings(
+    patientId: string,
+    settings: { max_duration_days?: number; closed?: boolean },
+  ): Promise<{ settings: ChatStats['settings']; stats: ChatStats }> {
+    return firstValueFrom(
+      this.http.post<{ settings: ChatStats['settings']; stats: ChatStats }>(
+        `/api/admin/patients/${encodeURIComponent(patientId)}/chat/settings`,
+        settings,
+        { headers: this.headers() },
+      ),
+    );
+  }
+
+  /** Efface la conversation et réinitialise les métriques. */
+  clearChat(patientId: string): Promise<{ deleted: number; stats: ChatStats }> {
+    return firstValueFrom(
+      this.http.delete<{ deleted: number; stats: ChatStats }>(
+        `/api/admin/patients/${encodeURIComponent(patientId)}/chat`,
         { headers: this.headers() },
       ),
     );

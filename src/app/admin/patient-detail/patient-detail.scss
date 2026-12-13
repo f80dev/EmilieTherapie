@@ -180,3 +180,80 @@
   color: var(--warm-light);
   font-style: italic;
 }
+
+// --------------------------------------------------------------- chat IA
+.pd-chat-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 12px 0 16px;
+}
+
+.pd-metric {
+  display: flex;
+  flex-direction: column;
+  background: var(--secondary-50);
+  border-radius: var(--radius-md);
+  padding: 10px 16px;
+  min-width: 110px;
+}
+
+.pd-metric-value {
+  font-weight: 600;
+  color: var(--primary-800);
+  font-size: 1.05rem;
+}
+
+.pd-metric-label {
+  color: var(--warm-light);
+  font-size: 0.78rem;
+}
+
+.pd-chat-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.pd-days-field {
+  width: 180px;
+}
+
+.pd-chat-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 520px;
+  overflow-y: auto;
+  background: var(--secondary-50);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+
+.pd-chat-msg {
+  background: white;
+  border: 1px solid var(--secondary-200);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  max-width: 90%;
+
+  &.from-patient {
+    align-self: flex-end;
+    background: var(--primary-100);
+    border-color: var(--primary-200);
+  }
+}
+
+.pd-chat-meta {
+  color: var(--warm-light);
+  font-size: 0.75rem;
+  margin-bottom: 4px;
+}
+
+.pd-chat-text {
+  white-space: pre-wrap;
+  color: var(--warm-medium);
+  line-height: 1.5;
+}

@@ -1,0 +1,138 @@
+.chat-card {
+  margin: 16px 0;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.06);
+}
+
+.chat-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-100);
+  color: var(--primary-700);
+  border-radius: 50%;
+}
+
+.chat-disclaimer {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  background: var(--secondary-50);
+  border-left: 3px solid var(--secondary-300);
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: var(--warm-medium);
+  font-size: 0.85rem;
+  margin: 12px 0 16px;
+}
+
+.chat-deadline {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  background: var(--secondary-50);
+  color: var(--warm-medium);
+  font-size: 0.85rem;
+  padding: 8px 12px;
+  border-radius: 6px;
+  margin: 0 0 12px;
+}
+
+.chat-warning,
+.chat-closed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  margin: 0 0 12px;
+}
+
+.chat-warning {
+  background: #fff3cd;
+  color: #7a5b00;
+}
+
+.chat-closed {
+  background: var(--secondary-100);
+  color: var(--warm-medium);
+}
+
+.chat-loading {
+  display: flex;
+  justify-content: center;
+  padding: 32px 0;
+}
+
+.chat-messages {
+  max-height: 420px;
+  min-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface, #fdfcfa);
+  border: 1px solid var(--secondary-200);
+  border-radius: var(--radius-md);
+}
+
+.chat-empty {
+  color: var(--warm-light);
+  font-size: 0.92rem;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.chat-bubble {
+  max-width: 85%;
+  align-self: flex-start;
+
+  &.from-user {
+    align-self: flex-end;
+  }
+}
+
+.chat-bubble-content {
+  background: white;
+  border: 1px solid var(--secondary-200);
+  border-radius: 12px;
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  color: var(--text-primary, #1b1817);
+  line-height: 1.5;
+}
+
+.from-user .chat-bubble-content {
+  background: var(--primary-100);
+  border-color: var(--primary-200);
+}
+
+.chat-bubble-meta {
+  font-size: 0.72rem;
+  color: var(--warm-light);
+  margin-top: 3px;
+}
+
+.from-user .chat-bubble-meta {
+  text-align: right;
+}
+
+.chat-stats {
+  font-size: 0.78rem;
+  color: var(--warm-light);
+  margin: 8px 0 0;
+}
+
+.chat-input {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.chat-field {
+  flex: 1;
+}

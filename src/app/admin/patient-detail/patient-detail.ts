@@ -13,6 +13,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { AdminPatientDetail, PatientAdminService } from '../patient-admin.service';
+import { ChatMessage, ChatStats } from '../../core/patient.service';
 import { PatientMessageDialog } from '../patient-message-dialog/patient-message-dialog';
 
 /**
@@ -61,6 +62,9 @@ export class PatientDetail {
   readonly recoDescription = signal('');
   readonly promptTitle = signal('');
   readonly promptContent = signal('');
+  /** Durée maximale de conversation IA (en jours, 0 = illimité). */
+  readonly maxDurationDays = signal<number | null>(null);
+  readonly chatSettingsLoaded = signal(false);
 
   readonly patientName = computed(() => {
     const patient = this.detail()?.patient;
@@ -92,6 +96,11 @@ export class PatientDetail {
       .sort((a, b) => b.start.localeCompare(a.start)),
   );
 
+  /* ------------------------------------------------- conversation IA */
+  readonly chatMessages = computed<ChatMessage[]>(() => this.detail()?.chat?.messages ?? []);
+  readonly chatStats = computed<ChatStats | null>(() => this.detail()?.chat?.stats ?? null);
+  readonly chatOpen = computed(() => !this.chatStats()?.settings?.closed);
+
   constructor() {
     effect(() => {
       const id = this.patientId();
@@ -104,7 +113,12 @@ export class PatientDetail {
   async load(): Promise<void> {
     this.loading.set(true);
     try {
-      this.detail.set(await this.api.getPatient(this.patientId()));
+      const detail = await this.api.getPatient(this.patientId());
+      this.detail.set(detail);
+      if (!this.chatSettingsLoaded()) {
+        this.maxDurationDays.set(detail.chat?.stats?.settings?.maxDurationDays ?? null);
+        this.chatSettingsLoaded.set(true);
+      }
     } catch (error) {
       console.error('Chargement de la fiche patient impossible', error);
       this.snackBar.open('Erreur lors du chargement de la fiche patient', 'Fermer', {
@@ -242,6 +256,61 @@ export class PatientDetail {
     }
   }
 
+  // -------------------------------------------------------------- chat IA
+  /** Fixe la durée maximale de conversation IA (en jours, 0 = illimité). */
+  async saveChatSettings(): Promise<void> {
+    this.saving.set(true);
+    try {
+      const days = this.maxDurationDays();
+      await this.api.setChatSettings(this.patientId(), {
+        max_duration_days: days === null || days < 0 ? 0 : days,
+      });
+      await this.load();
+      this.snackBar.open('Durée maximale de conversation mise à jour', 'Fermer', {
+        duration: 3000,
+      });
+    } catch (error) {
+      this.snackBar.open('Erreur lors de la mise à jour', 'Fermer', { duration: 4000 });
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  /** Ouvre ou ferme la conversation IA pour ce patient. */
+  async toggleChatClosed(): Promise<void> {
+    this.saving.set(true);
+    try {
+      await this.api.setChatSettings(this.patientId(), {
+        closed: this.chatOpen(),
+      });
+      await this.load();
+      this.snackBar.open(
+        this.chatOpen() ? 'Conversation ouverte' : 'Conversation fermée',
+        'Fermer',
+        { duration: 3000 },
+      );
+    } catch (error) {
+      this.snackBar.open('Erreur lors de la mise à jour', 'Fermer', { duration: 4000 });
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  /** Efface la conversation IA et les métriques. */
+  async clearChat(): Promise<void> {
+    if (!window.confirm('Effacer toute la conversation IA et ses métriques ?')) return;
+    this.saving.set(true);
+    try {
+      await this.api.clearChat(this.patientId());
+      await this.load();
+      this.snackBar.open('Conversation effacée', 'Fermer', { duration: 3000 });
+    } catch (error) {
+      this.snackBar.open('Erreur lors de la suppression', 'Fermer', { duration: 4000 });
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
   // ----------------------------------------------------------------- message
   openMessageDialog(): void {
     const detail = this.detail();
@@ -285,7 +354,7 @@ export class PatientDetail {
   }
 
   // ---------------------------------------------------------------- affichage
-  formatDate(iso?: string): string {
+  formatDate(iso?: string | null): string {
     if (!iso) return '';
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return '';
@@ -297,14 +366,14 @@ export class PatientDetail {
     });
   }
 
-  formatTime(iso?: string): string {
+  formatTime(iso?: string | null): string {
     if (!iso) return '';
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return '';
     return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   }
 
-  formatDateTime(iso?: string): string {
+  formatDateTime(iso?: string | null): string {
     if (!iso) return '';
     return `${this.formatDate(iso)} à ${this.formatTime(iso)}`;
   }
@@ -344,5 +413,16 @@ export class PatientDetail {
     if (text.includes('visio')) return 'Visioconférence';
     if (text.includes('présentiel')) return 'Présentiel';
     return appointment.medium || appointment.lieu || '';
+  }
+
+  /** Durée formatée (ms -> « 12 min »). */
+  formatDuration(ms?: number | null): string {
+    const total = Math.max(0, Math.round((ms ?? 0) / 1000));
+    if (total < 60) return `${total} s`;
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    if (minutes < 60) return seconds ? `${minutes} min ${seconds}` : `${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    return `${hours} h ${minutes % 60}`;
   }
 }

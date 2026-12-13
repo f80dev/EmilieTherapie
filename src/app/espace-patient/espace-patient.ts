@@ -12,6 +12,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatDividerModule } from '@angular/material/divider';
 import { Router, RouterLink } from '@angular/router';
 import { FirebaseService } from '../core/firebase.service';
+import { PatientChat } from './patient-chat/patient-chat';
 import {
   Appointment,
   AppointmentStatus,
@@ -46,6 +47,7 @@ import {
     MatProgressSpinnerModule,
     MatDividerModule,
     RouterLink,
+    PatientChat,
   ],
   templateUrl: './espace-patient.html',
   styleUrl: './espace-patient.scss',

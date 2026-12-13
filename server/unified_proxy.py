@@ -36,6 +36,7 @@ from firebase_store import (
     parse_description,
     store as firebase_store,
 )
+import patient_ai
 
 SCOPES = [
     "https://www.googleapis.com/auth/calendar",
@@ -1343,6 +1344,196 @@ def patient_cancel_appointment(
         email, appointment_id, STATUS_CANCEL_REQUESTED
     )
     return {"status": STATUS_CANCEL_REQUESTED, "appointmentId": appointment_id}
+
+
+# ---------------------------------------------------------------------------
+# Chat IA de l'espace patient (DeepSeek)
+#
+# - Le prompt du thérapeute attaché au patient est injecté au début de la
+#   conversation (message système).
+# - Chaque message (patient + assistant) est enregistré dans Firestore.
+# - La durée et la quantité d'échange sont mesurées et consultables dans
+#   l'espace admin.
+# - La thérapeute peut fixer une durée maximale de conversation : au-delà,
+#   le chat est fermé et invite à prendre rendez-vous en présentiel.
+# ---------------------------------------------------------------------------
+
+
+def _patient_context(claims: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
+    """Retourne (patient_id, fiche patient) pour l'utilisateur authentifié."""
+    email = normalize_email(claims.get("email", ""))
+    patient = firebase_store.find_patient_by_uid(claims.get("uid", ""))
+    if not patient:
+        try:
+            patient = firebase_store.claim_patient(email, claims.get("uid", ""))
+        except PatientAlreadyLinked as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return patient.get("id", ""), patient
+
+
+@app.get("/api/patient/chat/history")
+def patient_chat_history(
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Historique de la conversation IA du patient + état de la conversation."""
+    claims = _require_patient(authorization)
+    patient_id, patient = _patient_context(claims)
+
+    status = firebase_store.is_chat_open(patient_id)
+    return {
+        "messages": firebase_store.list_chat_messages(patient_id),
+        "open": status["open"],
+        "reason": status["reason"],
+        "settings": status["settings"],
+        "stats": firebase_store.chat_stats(patient_id),
+        "aiAvailable": patient_ai.is_available(),
+    }
+
+
+@app.post("/api/patient/chat")
+def patient_chat(
+    body: dict[str, Any],
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Envoie un message à l'assistant IA et enregistre l'échange."""
+    claims = _require_patient(authorization)
+    patient_id, patient = _patient_context(claims)
+
+    message = str(body.get("message") or "").strip()
+    session_id = str(body.get("session_id") or "")
+    if not message:
+        raise HTTPException(status_code=400, detail="Le message est vide")
+    if len(message) > 2000:
+        raise HTTPException(status_code=400, detail="Message trop long (2000 caractères max)")
+
+    # 1) Prompt du thérapeute (injecté au début de la conversation)
+    prompts = [
+        prompt.get("content", "")
+        for prompt in firebase_store.list_prompts(patient_id)
+    ]
+    system_prompt = patient_ai.build_system_prompt(
+        prompts,
+        {"firstName": patient.get("firstName", "")},
+    )
+
+    # 2) Contexte : derniers messages échangés
+    history = firebase_store.list_chat_messages(patient_id)
+    context_messages = [
+        {"role": item.get("role", "user"), "content": item.get("content", "")}
+        for item in history[-patient_ai.HISTORY_TURNS :]
+        if item.get("role") in ("user", "assistant")
+    ]
+
+    # 3) Traitement : urgence (sans IA) ou appel DeepSeek
+    if patient_ai.detect_emergency(message):
+        reply = patient_ai.EMERGENCY_MESSAGE
+        duration_ms = 0
+        model = "emergency"
+    else:
+        # 4) La conversation est-elle encore ouverte ?
+        status = firebase_store.is_chat_open(patient_id)
+        if not status["open"]:
+            message_out = (
+                "La période de conversation avec l'assistant est terminée. "
+                "C'est le moment de prendre rendez-vous avec Emilie pour un temps "
+                "en présentiel : vous pouvez la contacter depuis la page d'accueil "
+                "du site (https://emiliepommier.fr/#rdv)."
+            )
+            return {
+                "reply": message_out,
+                "closed": True,
+                "messages": firebase_store.list_chat_messages(patient_id),
+                "stats": firebase_store.chat_stats(patient_id),
+            }
+
+        try:
+            completion = patient_ai.complete(
+                system_prompt,
+                context_messages + [{"role": "user", "content": message}],
+            )
+        except patient_ai.AiUnavailable as exc:
+            logger.error("IA indisponible: %s", exc)
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        reply = completion["content"]
+        duration_ms = completion["duration_ms"]
+        model = completion["model"]
+
+    # 5) Enregistrement de l'échange
+    firebase_store.save_chat_message(
+        patient_id, "user", message, duration_ms=0, session_id=session_id
+    )
+    firebase_store.save_chat_message(
+        patient_id, "assistant", reply, duration_ms=duration_ms, session_id=session_id
+    )
+
+    return {
+        "reply": reply,
+        "closed": False,
+        "model": model,
+        "durationMs": duration_ms,
+        "messages": firebase_store.list_chat_messages(patient_id),
+        "stats": firebase_store.chat_stats(patient_id),
+    }
+
+
+@app.get("/api/admin/patients/{patient_id}/chat")
+def admin_get_chat(
+    patient_id: str,
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Conversation IA d'un patient + métriques (durée, quantité d'échange)."""
+    _require_admin(x_admin_password)
+    _patient_or_404(patient_id)
+    return {
+        "messages": firebase_store.list_chat_messages(patient_id),
+        "stats": firebase_store.chat_stats(patient_id),
+    }
+
+
+@app.post("/api/admin/patients/{patient_id}/chat/settings")
+def admin_set_chat_settings(
+    patient_id: str,
+    body: dict[str, Any],
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Fixe la durée maximale de conversation IA et/ou ferme la conversation.
+
+    Body : ``{"max_duration_days": 21, "closed": false}``
+
+    ``max_duration_days`` : nombre de jours à compter du premier échange
+    (0 = illimité). La conversation se ferme ensuite et invite le patient à
+    prendre rendez-vous en présentiel.
+    """
+    _require_admin(x_admin_password)
+    _patient_or_404(patient_id)
+
+    max_days = body.get("max_duration_days")
+    closed = body.get("closed")
+
+    try:
+        settings = firebase_store.set_chat_settings(
+            patient_id,
+            max_duration_days=int(max_days) if max_days is not None else None,
+            closed=bool(closed) if closed is not None else None,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {"settings": settings, "stats": firebase_store.chat_stats(patient_id)}
+
+
+@app.delete("/api/admin/patients/{patient_id}/chat")
+def admin_clear_chat(
+    patient_id: str,
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Efface la conversation IA et réinitialise les métriques."""
+    _require_admin(x_admin_password)
+    _patient_or_404(patient_id)
+    deleted = firebase_store.clear_chat(patient_id)
+    return {"deleted": deleted, "stats": firebase_store.chat_stats(patient_id)}
 
 
 if __name__ == "__main__":

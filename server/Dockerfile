@@ -6,6 +6,7 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY unified_proxy.py /app/unified_proxy.py
 COPY firebase_store.py /app/firebase_store.py
+COPY patient_ai.py /app/patient_ai.py
 COPY mcp_server.py /app/mcp_server.py
 COPY backfill_firestore.py /app/backfill_firestore.py
 

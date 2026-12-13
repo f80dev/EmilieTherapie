@@ -33,7 +33,18 @@ patients/{patientId}/recommendations/{id}   # visibles dans l'espace patient
 
 patients/{patientId}/prompts/{id}           # usage interne (trames de travail)
   title, content, createdAt
+
+patients/{patientId}/chat/{messageId}        # conversation IA (DeepSeek)
+  role: user | assistant
+  content, createdAt, durationMs, sessionId
 ```
+
+Métriques de conversation (agrégées sur la fiche patient) :
+`chatMessageCount`, `chatUserMessageCount`, `chatAssistantMessageCount`,
+`chatFirstMessageAt`, `chatLastMessageAt`, `chatSpanMs` (durée totale),
+`chatActiveMs` (durée active : les écarts > 5 min ne sont pas comptés),
+`chatMaxDurationDays` + `chatDeadlineAt` (durée maximale fixée par la
+thérapeute), `chatClosed`.
 
 Variables d'environnement
 -------------------------
@@ -42,6 +53,9 @@ Variables d'environnement
 | `FIREBASE_SERVICE_ACCOUNT` | prod | JSON du compte de service (clé privée incluse). Secret Cloud Run. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | alternative | Chemin du fichier JSON du compte de service (ADC). |
 | `FIREBASE_PROJECT_ID` | optionnel | ID du projet Firebase (sinon déduit du compte de service). |
+| `DEEPSEEK_API_KEY` | chat IA | Clé API DeepSeek (secret Cloud Run). |
+| `DEEPSEEK_MODEL` | optionnel | Défaut `deepseek-chat`. |
+| `DEEPSEEK_BASE_URL` | optionnel | Défaut `https://api.deepseek.com`. |
 """
 
 from __future__ import annotations
@@ -372,6 +386,11 @@ class FirebaseStore:
                         "notesCount": len(self.list_notes(doc.id)),
                         "recommendationsCount": len(self.list_recommendations(doc.id)),
                         "promptsCount": len(self.list_prompts(doc.id)),
+                        "chatMessageCount": int(data.get("chatMessageCount", 0)),
+                        "chatActiveMs": int(data.get("chatActiveMs", 0)),
+                        "chatMaxDurationDays": data.get("chatMaxDurationDays"),
+                        "chatClosed": bool(data.get("chatClosed", False)),
+                        "chatDeadlineAt": data.get("chatDeadlineAt"),
                         "lastAppointment": last_appointment,
                     }
                 )
@@ -474,6 +493,209 @@ class FirebaseStore:
         ref.set(payload, merge=True)
 
         return {"id": doc_id, **{**data, **payload}}
+
+    # ------------------------------------------------------------------ chat IA
+    def _chat_ref(self, patient_id: str):
+        return self._patients_ref().document(patient_id).collection("chat")
+
+    def chat_settings(self, patient_id: str) -> Dict[str, Any]:
+        """Réglages de conversation IA du patient (durée max, fermeture...)."""
+        snapshot = self._patients_ref().document(patient_id).get()
+        data = snapshot.to_dict() if snapshot.exists else {}
+        return {
+            "maxDurationDays": data.get("chatMaxDurationDays"),
+            "deadlineAt": data.get("chatDeadlineAt"),
+            "closed": bool(data.get("chatClosed", False)),
+            "startedAt": data.get("chatFirstMessageAt"),
+            "closedAt": data.get("chatClosedAt"),
+        }
+
+    def set_chat_settings(
+        self,
+        patient_id: str,
+        max_duration_days: Optional[int] = None,
+        closed: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Fixe la durée maximale de conversation et/ou ferme la conversation."""
+        payload: Dict[str, Any] = {"updatedAt": _now_iso()}
+
+        if max_duration_days is not None:
+            days = max(0, int(max_duration_days))
+            payload["chatMaxDurationDays"] = days
+            # La limite court à partir du premier échange (ou de maintenant si
+            # la conversation n'a pas encore commencé).
+            snapshot = self._patients_ref().document(patient_id).get()
+            data = snapshot.to_dict() if snapshot.exists else {}
+            start = data.get("chatFirstMessageAt") or _now_iso()
+            if days <= 0:
+                payload["chatDeadlineAt"] = None
+            else:
+                deadline = datetime.datetime.fromisoformat(start) + datetime.timedelta(
+                    days=days
+                )
+                payload["chatDeadlineAt"] = deadline.isoformat()
+
+        if closed is not None:
+            payload["chatClosed"] = bool(closed)
+            payload["chatClosedAt"] = _now_iso() if closed else None
+
+        self._patients_ref().document(patient_id).set(payload, merge=True)
+        return self.chat_settings(patient_id)
+
+    def is_chat_open(self, patient_id: str) -> Dict[str, Any]:
+        """La conversation est-elle encore ouverte pour ce patient ?"""
+        settings = self.chat_settings(patient_id)
+        if settings.get("closed"):
+            return {"open": False, "reason": "closed", "settings": settings}
+
+        deadline = settings.get("deadlineAt")
+        if deadline:
+            try:
+                limit = datetime.datetime.fromisoformat(deadline)
+                now = datetime.datetime.now(datetime.timezone.utc)
+                if limit.tzinfo is None:
+                    limit = limit.replace(tzinfo=datetime.timezone.utc)
+                if now > limit:
+                    return {"open": False, "reason": "duration_reached", "settings": settings}
+            except ValueError:
+                pass
+        return {"open": True, "reason": None, "settings": settings}
+
+    def save_chat_message(
+        self,
+        patient_id: str,
+        role: str,
+        content: str,
+        duration_ms: int = 0,
+        session_id: str = "",
+    ) -> Dict[str, Any]:
+        """Enregistre un message de la conversation IA et met à jour les compteurs."""
+        doc_id = uuid.uuid4().hex[:16]
+        now = datetime.datetime.now(datetime.timezone.utc)
+        data = {
+            "role": role,
+            "content": content,
+            "createdAt": now.isoformat(),
+            "durationMs": int(duration_ms or 0),
+            "sessionId": session_id or "",
+        }
+        self._chat_ref(patient_id).document(doc_id).set(data)
+
+        # Compteurs et métriques sur la fiche patient
+        snapshot = self._patients_ref().document(patient_id).get()
+        patient = snapshot.to_dict() if snapshot.exists else {}
+
+        previous_last = patient.get("chatLastMessageAt")
+        message_count = int(patient.get("chatMessageCount", 0)) + 1
+        user_count = int(patient.get("chatUserMessageCount", 0)) + (
+            1 if role == "user" else 0
+        )
+        assistant_count = int(patient.get("chatAssistantMessageCount", 0)) + (
+            1 if role == "assistant" else 0
+        )
+
+        span_ms = int(patient.get("chatSpanMs", 0))
+        active_ms = int(patient.get("chatActiveMs", 0))
+        if previous_last:
+            try:
+                previous = datetime.datetime.fromisoformat(previous_last)
+                if previous.tzinfo is None:
+                    previous = previous.replace(tzinfo=datetime.timezone.utc)
+                delta_ms = int((now - previous).total_seconds() * 1000)
+                span_ms += max(0, delta_ms)
+                # Temps « actif » : les échanges à plus de 5 min d'écart comptent
+                # pour la durée d'une session (au-delà, on considère que la
+                # personne n'était pas là).
+                active_ms += max(0, min(delta_ms, 5 * 60 * 1000))
+            except ValueError:
+                pass
+
+        payload = {
+            "chatMessageCount": message_count,
+            "chatUserMessageCount": user_count,
+            "chatAssistantMessageCount": assistant_count,
+            "chatLastMessageAt": now.isoformat(),
+            "chatSpanMs": span_ms,
+            "chatActiveMs": active_ms,
+            "updatedAt": _now_iso(),
+        }
+        if not patient.get("chatFirstMessageAt"):
+            payload["chatFirstMessageAt"] = now.isoformat()
+        # La limite de durée court à partir du premier échange
+        max_days = patient.get("chatMaxDurationDays")
+        if max_days and not patient.get("chatDeadlineAt"):
+            deadline = now + datetime.timedelta(days=int(max_days))
+            payload["chatDeadlineAt"] = deadline.isoformat()
+
+        self._patients_ref().document(patient_id).set(payload, merge=True)
+        return {"id": doc_id, **data}
+
+    def list_chat_messages(
+        self, patient_id: str, limit: int = 200
+    ) -> List[Dict[str, Any]]:
+        """Historique de la conversation (ordre chronologique)."""
+        messages: List[Dict[str, Any]] = []
+        try:
+            for doc in self._chat_ref(patient_id).stream():
+                messages.append({"id": doc.id, **(doc.to_dict() or {})})
+        except Exception as exc:  # pragma: no cover
+            logger.error("Lecture de la conversation impossible: %s", exc)
+            return []
+
+        messages.sort(key=lambda item: item.get("createdAt") or "")
+        if limit and len(messages) > limit:
+            messages = messages[-limit:]
+        return messages
+
+    def clear_chat(self, patient_id: str) -> int:
+        """Efface la conversation et réinitialise les métriques."""
+        deleted = 0
+        try:
+            for doc in self._chat_ref(patient_id).stream():
+                doc.reference.delete()
+                deleted += 1
+        except Exception as exc:  # pragma: no cover
+            logger.error("Suppression de la conversation impossible: %s", exc)
+        self._patients_ref().document(patient_id).set(
+            {
+                "chatMessageCount": 0,
+                "chatUserMessageCount": 0,
+                "chatAssistantMessageCount": 0,
+                "chatFirstMessageAt": None,
+                "chatLastMessageAt": None,
+                "chatSpanMs": 0,
+                "chatActiveMs": 0,
+                "updatedAt": _now_iso(),
+            },
+            merge=True,
+        )
+        return deleted
+
+    def chat_stats(self, patient_id: str) -> Dict[str, Any]:
+        """Métriques de la conversation IA (durée + quantité d'échange)."""
+        snapshot = self._patients_ref().document(patient_id).get()
+        data = snapshot.to_dict() if snapshot.exists else {}
+        messages = self.list_chat_messages(patient_id)
+
+        ai_durations = [
+            int(message.get("durationMs", 0))
+            for message in messages
+            if message.get("role") == "assistant" and message.get("durationMs")
+        ]
+        return {
+            "messageCount": int(data.get("chatMessageCount", len(messages))),
+            "userMessageCount": int(data.get("chatUserMessageCount", 0)),
+            "assistantMessageCount": int(data.get("chatAssistantMessageCount", 0)),
+            "exchangeCount": int(data.get("chatUserMessageCount", 0)),
+            "firstMessageAt": data.get("chatFirstMessageAt"),
+            "lastMessageAt": data.get("chatLastMessageAt"),
+            "spanMs": int(data.get("chatSpanMs", 0)),
+            "activeMs": int(data.get("chatActiveMs", 0)),
+            "averageResponseMs": int(sum(ai_durations) / len(ai_durations))
+            if ai_durations
+            else 0,
+            "settings": self.chat_settings(patient_id),
+        }
 
     # ------------------------------- notes / recommandations / prompts patient
     def _subcollection(self, patient_id: str, name: str):
@@ -593,6 +815,10 @@ class FirebaseStore:
             "notes": self.list_notes(patient_id),
             "recommendations": self.list_recommendations(patient_id),
             "prompts": self.list_prompts(patient_id),
+            "chat": {
+                "messages": self.list_chat_messages(patient_id),
+                "stats": self.chat_stats(patient_id),
+            },
         }
 
     # ----------------------------------------------------------- rendez-vous

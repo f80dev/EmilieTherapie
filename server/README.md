@@ -27,6 +27,11 @@ Expose les endpoints Google Calendar / Tasks + admin + MCP + psybot.
 | POST | `/api/admin/patients/{id}/prompts`       | Ajouter un prompt attaché au patient |
 | POST | `/api/admin/patients/{id}/message`       | Envoyer un email au patient |
 | POST | `/api/admin/patients/{id}/appointments/{a}/cancel` | Annuler un rendez-vous |
+| GET  | `/api/patient/chat/history`                 | Historique de la conversation IA |
+| POST | `/api/patient/chat`                         | Message à l'assistant IA (DeepSeek) |
+| GET  | `/api/admin/patients/{id}/chat`              | Conversation IA + métriques (admin) |
+| POST | `/api/admin/patients/{id}/chat/settings`     | Durée max de conversation / fermeture |
+| DELETE | `/api/admin/patients/{id}/chat`              | Effacer la conversation IA |
 | ... | (cf. `unified_proxy.py` pour la liste complète) | |
 
 ## Espace patient (Firebase)
@@ -40,6 +45,7 @@ géré par **Firebase Authentication** (email + mot de passe).
 - Le client web n'accède jamais à Firestore : il appelle `/api/patient/*`
   avec son jeton Firebase ID (`Authorization: Bearer <idToken>`).
 - Module de stockage : `firebase_store.py` (SDK Admin).
+- Client IA : `patient_ai.py` (DeepSeek, API compatible OpenAI).
 - Import de l'historique existant : `backfill_firestore.py`.
 - Tests : `test_firebase_store.py`, `test_patient_api.py`.
 
@@ -47,6 +53,20 @@ L'espace admin (`/admin` → *Patients*) permet de : lister les patients,
 annuler un rendez-vous (Calendar + Firestore + email), envoyer un message,
 ajouter des **notes** (internes), des **recommandations de lecture** (visibles
 dans l'espace patient) et des **prompts** attachés au patient.
+
+## Chat IA de l'espace patient (DeepSeek)
+
+- Module : `patient_ai.py`. Clé API : `DEEPSEEK_API_KEY` (secret Cloud Run).
+- Le prompt du thérapeute attaché au patient est injecté au début de la
+  conversation (message système).
+- Chaque message est enregistré dans Firestore (`patients/{id}/chat/`).
+- Métriques (nombre d'échanges, durée active / totale, délai moyen de
+  réponse) visibles dans l'espace admin.
+- La thérapeute peut fixer une **durée maximale de conversation** (jours à
+  compter du premier échange) : au-delà, le chat se ferme et invite à prendre
+  rendez-vous en présentiel.
+- Sécurité : détection de détresse -> message d'urgence (3114 / 15 / 114),
+  prioritaire sur toute autre réponse ; l'IA ne pose jamais de diagnostic.
 
 Configuration complète : `../FIREBASE_SETUP.md`.
 

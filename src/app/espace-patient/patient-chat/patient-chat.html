@@ -1,0 +1,115 @@
+<mat-card class="chat-card">
+  <mat-card-header>
+    <mat-icon mat-card-avatar class="chat-avatar">forum</mat-icon>
+    <mat-card-title>Parler avec l’assistant</mat-card-title>
+    <mat-card-subtitle>
+      Un espace d’écoute et de réflexion, en complément de vos séances.
+    </mat-card-subtitle>
+  </mat-card-header>
+
+  <mat-card-content>
+    <p class="chat-disclaimer">
+      <mat-icon inline>info</mat-icon>
+      Cet assistant est un outil d’orientation : il ne pose aucun diagnostic et ne remplace pas un
+      professionnel de santé. En cas d’urgence, appelez le
+      <strong>15</strong> ou le <strong>3114</strong> (prévention du suicide). Vos échanges sont
+      confidentiels.
+    </p>
+
+    @if (loading()) {
+      <div class="chat-loading">
+        <mat-spinner diameter="30"></mat-spinner>
+      </div>
+    } @else {
+      @if (!aiAvailable()) {
+        <p class="chat-warning">
+          <mat-icon inline>warning</mat-icon>
+          L’assistant n’est pas disponible pour le moment. Écrivez à Emilie depuis la page
+          d’accueil.
+        </p>
+      }
+
+      @if (!open()) {
+        <p class="chat-closed">
+          <mat-icon inline>lock</mat-icon>
+          La période de conversation avec l’assistant est terminée. C’est le moment de prendre
+          rendez-vous avec Emilie pour un temps en présentiel :
+          <a href="/" (click)="$event.preventDefault()">page d’accueil</a>.
+        </p>
+      }
+
+      @if (deadlineAt()) {
+        <p class="chat-deadline">
+          <mat-icon inline>schedule</mat-icon>
+          Votre période d’échange avec l’assistant se termine le
+          {{ formatDate(deadlineAt()) }} : pensez à prendre rendez-vous avec Emilie pour un temps en
+          présentiel.
+        </p>
+      }
+
+      <div class="chat-messages" #scrollArea>
+        @if (messages().length === 0) {
+          <div class="chat-empty">
+            <mat-icon>chat_bubble_outline</mat-icon>
+            <p>
+              Bonjour. Si vous le souhaitez, vous pouvez m’écrire ici. Je peux vous renseigner sur
+              le cadre de travail, vous aider à formuler une demande de rendez-vous ou vous proposer
+              quelques pistes de lecture.
+            </p>
+          </div>
+        }
+        @for (message of messages(); track message.id) {
+          <div class="chat-bubble" [class.from-user]="message.role === 'user'">
+            <div class="chat-bubble-content">{{ message.content }}</div>
+            <div class="chat-bubble-meta">
+              {{ formatTime(message.createdAt) }}
+              @if (message.role === 'assistant' && message.durationMs) {
+                · {{ formatDuration(message.durationMs) }}
+              }
+            </div>
+          </div>
+        }
+        @if (sending()) {
+          <div class="chat-bubble from-assistant">
+            <div class="chat-bubble-content">
+              <mat-spinner diameter="18"></mat-spinner>
+            </div>
+          </div>
+        }
+      </div>
+
+      @if (stats(); as metrics) {
+        @if (metrics.exchangeCount > 0) {
+          <p class="chat-stats">
+            {{ metrics.exchangeCount }} échange(s) · {{ formatDuration(metrics.activeMs) }}
+            de conversation
+          </p>
+        }
+      }
+
+      <form class="chat-input" (ngSubmit)="send()">
+        <mat-form-field appearance="outline" class="chat-field">
+          <mat-label>Votre message</mat-label>
+          <textarea
+            matInput
+            rows="2"
+            name="message"
+            maxlength="2000"
+            [disabled]="!open() || !aiAvailable() || sending()"
+            [ngModel]="draft()"
+            (ngModelChange)="draft.set($event)"
+          ></textarea>
+        </mat-form-field>
+        <button
+          mat-fab
+          color="primary"
+          type="submit"
+          aria-label="Envoyer le message"
+          [disabled]="!open() || !aiAvailable() || sending() || !draft().trim()"
+        >
+          <mat-icon>send</mat-icon>
+        </button>
+      </form>
+    }
+  </mat-card-content>
+</mat-card>

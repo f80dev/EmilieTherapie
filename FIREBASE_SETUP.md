@@ -31,7 +31,29 @@ humaine.
 
 ---
 
-## 1 bis. L'espace admin (`/admin` → *Patients*)
+## 1 ter. Le chat IA de l'espace patient (DeepSeek)
+
+Dans l'espace patient, une section **« Parler avec l'assistant »** permet au
+patient d'échanger avec une IA (DeepSeek).
+
+- Le **prompt de la thérapeute** attaché au patient (onglet *Prompts* de la
+  fiche admin) est **injecté au début de la conversation** (message système) :
+  il oriente l'IA (ton, relances, consignes particulières).
+- **Chaque message est enregistré dans Firestore** (`patients/{id}/chat/`).
+- L'IA est **strictement orientative** : aucun diagnostic, invitation à
+  consulter, et **message d'urgence immédiat** (3114 / 15 / 114) si la
+  personne exprime une détresse — ce message est renvoyé même si la
+  conversation est fermée.
+- La **durée** et la **quantité** d'échange sont mesurées et visibles dans
+  l'espace admin (onglet *Chat IA* de la fiche patient) : nombre d'échanges,
+  nombre de messages, durée active, durée totale, délai moyen de réponse.
+- La thérapeute peut **fixer une durée maximale de conversation** (en jours,
+  à compter du premier échange) : au-delà, le chat se ferme et invite le
+  patient à prendre rendez-vous **en présentiel**. Elle peut aussi fermer ou
+  rouvrir la conversation à la main, et effacer l'historique.
+
+Activation : définir `DEEPSEEK_API_KEY` sur le serveur (le navigateur ne
+contacte jamais DeepSeek directement).
 
 La partie *Patients* de l'espace admin permet de suivre chaque patient :
 
@@ -43,7 +65,8 @@ La partie *Patients* de l'espace admin permet de suivre chaque patient :
 | **Envoyer un message** | Email au patient (sujet + corps), signature « Bien à vous, Emilie Pommier » ajoutée automatiquement. |
 | **Recommandations de lecture** | Lien + titre + commentaire : **visibles dans l'espace du patient**. |
 | **Notes** | Notes personnelles : **jamais visibles** du patient. |
-| **Prompts** | Consignes de travail attachées au patient ; utilisables comme trame de message (sélecteur dans le composeur) ou pour préparer une séance. |
+| **Prompts** | Consignes de travail attachées au patient ; injectées dans le chat IA en début de conversation et utilisables comme trame de message (sélecteur dans le composeur). |
+| **Chat IA** | Onglet de suivi de la conversation IA : métriques (échanges, messages, durée active / totale, délai moyen de réponse), transcript complet, durée maximale de conversation, fermeture / réouverture, effacement. |
 
 Les requêtes de l'espace admin sont authentifiées par l'en-tête
 `X-Admin-Password` (mot de passe saisi à la connexion admin).
@@ -114,7 +137,8 @@ avec le **SDK Admin** : il lui faut un **compte de service**.
    | `GOOGLE_APPLICATION_CREDENTIALS` | Alternative : chemin du fichier JSON (ADC). |
    | `SITE_URL` | URL publique du site, utilisée dans les liens des emails. |
    | `ADMIN_PASSWORD` | Mot de passe de l'API d'administration (`/api/admin/*`). |
-   | `SMTP_USER` / `SMTP_PASSWORD` | Envoi des emails d'accès (déjà configurés). |
+   | `SMTP_USER` / `SMTP_PASSWORD` | Envoi des emails d'accès et d'annulation (déjà configurés). |
+   | `DEEPSEEK_API_KEY` | Clé API DeepSeek pour le chat IA de l'espace patient. |
 
    Le compte de service doit avoir le rôle **Firebase Authentication Admin**
    et **Cloud Datastore User** (ou **Firebase Admin**).
@@ -179,6 +203,8 @@ leur mot de passe.
 | POST | `/api/patient/claim` | Rattache la fiche patient au compte connecté |
 | GET | `/api/patient/me` | Profil + rendez-vous + recommandations |
 | POST | `/api/patient/appointments/{id}/cancel` | Demande d'annulation |
+| GET | `/api/patient/chat/history` | Historique de la conversation IA + état |
+| POST | `/api/patient/chat` | Message à l'assistant (DeepSeek) |
 
 ### Admin (en-tête `X-Admin-Password` requis)
 
@@ -195,6 +221,9 @@ leur mot de passe.
 | DELETE | `/api/admin/patients/{id}/prompts/{id}` | Supprimer un prompt |
 | POST | `/api/admin/patients/{id}/message` | Envoyer un email au patient |
 | POST | `/api/admin/patients/{id}/appointments/{id}/cancel` | Annuler un rendez-vous |
+| GET | `/api/admin/patients/{id}/chat` | Conversation IA + métriques |
+| POST | `/api/admin/patients/{id}/chat/settings` | Durée max de conversation / fermeture |
+| DELETE | `/api/admin/patients/{id}/chat` | Effacer la conversation IA |
 
 Les endpoints `/api/patient/*` (hors `access`) exigent l'en-tête
 `Authorization: Bearer <idToken>`.

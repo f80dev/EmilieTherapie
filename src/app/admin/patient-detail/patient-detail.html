@@ -307,6 +307,119 @@
           }
         </section>
       </mat-tab>
+      <!-- ------------------------------------------------------- chat IA -->
+      <mat-tab label="Chat IA ({{ chatMessages().length }})">
+        <section class="pd-section">
+          <mat-card class="pd-card">
+            <mat-card-content>
+              <h3>Suivi de la conversation</h3>
+              @if (chatStats(); as metrics) {
+                <div class="pd-chat-metrics">
+                  <div class="pd-metric">
+                    <span class="pd-metric-value">{{ metrics.exchangeCount }}</span>
+                    <span class="pd-metric-label">échanges</span>
+                  </div>
+                  <div class="pd-metric">
+                    <span class="pd-metric-value">{{ metrics.messageCount }}</span>
+                    <span class="pd-metric-label">messages</span>
+                  </div>
+                  <div class="pd-metric">
+                    <span class="pd-metric-value">
+                      {{ formatDuration(metrics.activeMs) }}
+                    </span>
+                    <span class="pd-metric-label">durée active</span>
+                  </div>
+                  <div class="pd-metric">
+                    <span class="pd-metric-value">
+                      {{ formatDuration(metrics.spanMs) }}
+                    </span>
+                    <span class="pd-metric-label">durée totale</span>
+                  </div>
+                  <div class="pd-metric">
+                    <span class="pd-metric-value">
+                      {{ formatDuration(metrics.averageResponseMs) }}
+                    </span>
+                    <span class="pd-metric-label">réponse moyenne</span>
+                  </div>
+                </div>
+                <p class="pd-sub">
+                  Premier échange :
+                  {{ formatDateTime(metrics.firstMessageAt) }} — dernier échange :
+                  {{ formatDateTime(metrics.lastMessageAt) }}
+                </p>
+                @if (metrics.settings.deadlineAt) {
+                  <p class="pd-sub">
+                    Fin de conversation prévue le
+                    {{ formatDateTime(metrics.settings.deadlineAt) }}
+                  </p>
+                }
+              } @else {
+                <p class="pd-empty">Aucune conversation pour le moment.</p>
+              }
+            </mat-card-content>
+          </mat-card>
+
+          <mat-card class="pd-card">
+            <mat-card-content>
+              <h3>Réglages de la conversation</h3>
+              <p class="pd-hint">
+                La conversation se ferme automatiquement au bout du délai fixé (à compter du premier
+                échange) : le patient est alors invité à prendre rendez-vous en présentiel. 0 =
+                illimité.
+              </p>
+              <div class="pd-chat-settings">
+                <mat-form-field appearance="outline" class="pd-days-field">
+                  <mat-label>Durée maximale (jours)</mat-label>
+                  <input
+                    matInput
+                    type="number"
+                    min="0"
+                    max="365"
+                    [ngModel]="maxDurationDays()"
+                    (ngModelChange)="maxDurationDays.set($event)"
+                  />
+                </mat-form-field>
+                <button
+                  mat-flat-button
+                  color="primary"
+                  (click)="saveChatSettings()"
+                  [disabled]="saving()"
+                >
+                  <mat-icon>save</mat-icon>
+                  Enregistrer
+                </button>
+                <button mat-stroked-button (click)="toggleChatClosed()" [disabled]="saving()">
+                  <mat-icon>{{ chatOpen() ? 'lock' : 'lock_open' }}</mat-icon>
+                  {{ chatOpen() ? 'Fermer la conversation' : 'Rouvrir la conversation' }}
+                </button>
+                <button mat-stroked-button color="warn" (click)="clearChat()" [disabled]="saving()">
+                  <mat-icon>delete</mat-icon>
+                  Effacer
+                </button>
+              </div>
+            </mat-card-content>
+          </mat-card>
+
+          <h3>Transcript</h3>
+          @if (chatMessages().length === 0) {
+            <p class="pd-empty">Aucun message échangé.</p>
+          }
+          <div class="pd-chat-transcript">
+            @for (message of chatMessages(); track message.id) {
+              <div class="pd-chat-msg" [class.from-patient]="message.role === 'user'">
+                <div class="pd-chat-meta">
+                  {{ message.role === 'user' ? 'Patient' : 'Assistant' }} —
+                  {{ formatDateTime(message.createdAt) }}
+                  @if (message.durationMs) {
+                    · {{ formatDuration(message.durationMs) }}
+                  }
+                </div>
+                <div class="pd-chat-text">{{ message.content }}</div>
+              </div>
+            }
+          </div>
+        </section>
+      </mat-tab>
     </mat-tab-group>
   }
 </div>

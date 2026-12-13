@@ -54,6 +54,10 @@ class FakeDocument:
     def delete(self):
         self._db.docs.pop(self._path, None)
 
+    @property
+    def reference(self):
+        return self
+
     def set(self, data, merge=False):
         current = self._db.docs.get(self._path, {})
         if merge and current:
@@ -327,6 +331,72 @@ def test_patient_detail_aggregates():
     print("OK patient_detail / cloisonnement")
 
 
+def test_chat_messages_and_stats():
+    store, _ = make_store()
+    patient = store.claim_patient("jean.dupont@example.com", "uid-1")
+    pid = patient["id"]
+
+    store.save_chat_message(pid, "user", "Bonjour, je me sens seul.")
+    store.save_chat_message(pid, "assistant", "Bonjour Jean...", duration_ms=1500)
+
+    messages = store.list_chat_messages(pid)
+    assert len(messages) == 2
+    assert messages[0]["role"] == "user"
+    assert messages[1]["durationMs"] == 1500
+
+    stats = store.chat_stats(pid)
+    assert stats["messageCount"] == 2
+    assert stats["userMessageCount"] == 1
+    assert stats["assistantMessageCount"] == 1
+    assert stats["exchangeCount"] == 1
+    assert stats["firstMessageAt"]
+    assert stats["lastMessageAt"]
+    assert stats["averageResponseMs"] == 1500
+    print("OK chat : messages + statistiques")
+
+
+def test_chat_duration_limit():
+    store, _ = make_store()
+    patient = store.claim_patient("jean.dupont@example.com", "uid-1")
+    pid = patient["id"]
+
+    # Conversation ouverte par défaut
+    assert store.is_chat_open(pid)["open"] is True
+
+    # Limite de 30 jours : la conversation reste ouverte juste après
+    store.set_chat_settings(pid, max_duration_days=30)
+    settings = store.chat_settings(pid)
+    assert settings["maxDurationDays"] == 30
+    assert settings["deadlineAt"]
+    assert store.is_chat_open(pid)["open"] is True
+
+    # Fermeture manuelle
+    store.set_chat_settings(pid, closed=True)
+    status = store.is_chat_open(pid)
+    assert status["open"] is False
+    assert status["reason"] == "closed"
+
+    # Réouverture
+    store.set_chat_settings(pid, closed=False)
+    assert store.is_chat_open(pid)["open"] is True
+    print("OK chat : durée maximale et fermeture")
+
+
+def test_chat_clear():
+    store, _ = make_store()
+    patient = store.claim_patient("jean.dupont@example.com", "uid-1")
+    pid = patient["id"]
+    store.save_chat_message(pid, "user", "Coucou")
+    store.save_chat_message(pid, "assistant", "Coucou")
+
+    deleted = store.clear_chat(pid)
+    assert deleted == 2
+    assert len(store.list_chat_messages(pid)) == 0
+    stats = store.chat_stats(pid)
+    assert stats["messageCount"] == 0
+    print("OK chat : effacement")
+
+
 if __name__ == "__main__":
     test_normalize_email()
     test_patient_doc_id_is_stable_and_not_readable()
@@ -341,4 +411,7 @@ if __name__ == "__main__":
     test_recommendations()
     test_prompts()
     test_patient_detail_aggregates()
+    test_chat_messages_and_stats()
+    test_chat_duration_limit()
+    test_chat_clear()
     print("\nTous les tests firebase_store sont passés.")

@@ -61,6 +61,9 @@ class FakeStore:
                 "lastName": "Dupont",
             }
         }
+        self.chat_messages_list = []
+        self.chat_max_days = None
+        self.chat_closed = False
 
     def verify_id_token(self, token):
         return fake_verify_id_token(token)
@@ -173,7 +176,26 @@ class FakeStore:
                     "createdAt": "2026-01-01T10:00:00+00:00",
                 }
             ],
+            "chat": {
+                "messages": [],
+                "stats": self.chat_stats(patient_id),
+            },
         }
+
+    def list_prompts(self, patient_id):
+        return [
+            {
+                "id": "prompt1",
+                "title": "Préparation",
+                "content": "Relancer sur le travail deGrace.",
+            }
+        ]
+
+    def list_notes(self, patient_id):
+        return []
+
+    def list_recommendations(self, patient_id):
+        return []
 
     def add_note(self, patient_id, content):
         if not (content or "").strip():
@@ -198,6 +220,72 @@ class FakeStore:
 
     def delete_prompt(self, patient_id, prompt_id):
         return prompt_id == "prompt1"
+
+    # -- chat IA --
+    def chat_settings(self, patient_id):
+        return {
+            "maxDurationDays": self.chat_max_days,
+            "deadlineAt": None,
+            "closed": self.chat_closed,
+            "startedAt": "2026-06-01T08:00:00+00:00",
+            "closedAt": None,
+        }
+
+    def set_chat_settings(self, patient_id, max_duration_days=None, closed=None):
+        if max_duration_days is not None:
+            self.chat_max_days = max_duration_days
+        if closed is not None:
+            self.chat_closed = bool(closed)
+        return self.chat_settings(patient_id)
+
+    def is_chat_open(self, patient_id):
+        return {
+            "open": not self.chat_closed,
+            "reason": "closed" if self.chat_closed else None,
+            "settings": self.chat_settings(patient_id),
+        }
+
+    def save_chat_message(
+        self, patient_id, role, content, duration_ms=0, session_id=""
+    ):
+        message = {
+            "id": f"msg{len(self.chat_messages_list) + 1}",
+            "role": role,
+            "content": content,
+            "createdAt": f"2026-06-01T08:0{len(self.chat_messages_list)}:00+00:00",
+            "durationMs": duration_ms,
+            "sessionId": session_id,
+        }
+        self.chat_messages_list.append(message)
+        return message
+
+    def list_chat_messages(self, patient_id, limit=200):
+        return list(self.chat_messages_list)
+
+    def clear_chat(self, patient_id):
+        count = len(self.chat_messages_list)
+        self.chat_messages_list = []
+        return count
+
+    def chat_stats(self, patient_id):
+        return {
+            "messageCount": len(self.chat_messages_list),
+            "userMessageCount": sum(
+                1 for m in self.chat_messages_list if m["role"] == "user"
+            ),
+            "assistantMessageCount": sum(
+                1 for m in self.chat_messages_list if m["role"] == "assistant"
+            ),
+            "exchangeCount": sum(
+                1 for m in self.chat_messages_list if m["role"] == "user"
+            ),
+            "firstMessageAt": "2026-06-01T08:00:00+00:00",
+            "lastMessageAt": "2026-06-01T08:05:00+00:00",
+            "spanMs": 300000,
+            "activeMs": 300000,
+            "averageResponseMs": 1200,
+            "settings": self.chat_settings(patient_id),
+        }
 
 
 class FakeCalendarService:
@@ -536,6 +624,180 @@ def test_admin_cancel_unknown_appointment():
     print("OK annulation d'un rendez-vous inexistant -> 404")
 
 
+# ---------------------------------------------------------------------------
+# Chat IA (DeepSeek)
+# ---------------------------------------------------------------------------
+def fake_ai_complete(system_prompt, messages, max_tokens=900, temperature=0.5):
+    """Fausse réponse de l'IA (aucun appel réseau)."""
+    captured.setdefault("system_prompts", []).append(system_prompt)
+    return {
+        "content": "Bonjour, je vous écoute. Souhaitez-vous en parler davantage ?",
+        "duration_ms": 1200,
+        "model": "deepseek-chat",
+        "prompt_tokens": 100,
+        "completion_tokens": 20,
+    }
+
+
+captured = {}
+
+
+def test_patient_chat_requires_token():
+    response = client.post("/api/patient/chat", json={"message": "Bonjour"})
+    assert response.status_code == 401, response.text
+    print("OK /api/patient/chat sans jeton -> 401")
+
+
+def test_patient_chat_stores_exchange():
+    setup()
+    captured.clear()
+    proxy.patient_ai.complete = fake_ai_complete
+
+    response = client.post(
+        "/api/patient/chat",
+        json={"message": "Je me sens un peu seul en ce moment."},
+        headers={"Authorization": "Bearer bon-jeton"},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["closed"] is False
+    assert payload["reply"]
+    assert len(payload["messages"]) == 2
+    assert payload["messages"][0]["role"] == "user"
+    assert payload["messages"][1]["role"] == "assistant"
+    assert payload["stats"]["exchangeCount"] == 1
+    print("OK /api/patient/chat -> échange enregistré")
+
+
+def test_patient_chat_injects_therapist_prompt():
+    setup()
+    captured.clear()
+    proxy.patient_ai.complete = fake_ai_complete
+
+    response = client.post(
+        "/api/patient/chat",
+        json={"message": "Encore un message"},
+        headers={"Authorization": "Bearer bon-jeton"},
+    )
+    assert response.status_code == 200, response.text
+    system_prompt = captured["system_prompts"][-1]
+    # Le prompt du thérapeute est injecté au début de la conversation
+    assert "Relancer sur le travail deGrace." in system_prompt
+    assert "CONTEXTE" in system_prompt
+    print("OK prompt du thérapeute injecté dans le message système")
+
+
+def test_patient_chat_empty_message():
+    setup()
+    proxy.patient_ai.complete = fake_ai_complete
+    response = client.post(
+        "/api/patient/chat",
+        json={"message": "   "},
+        headers={"Authorization": "Bearer bon-jeton"},
+    )
+    assert response.status_code == 400, response.text
+    print("OK message vide -> 400")
+
+
+def test_patient_chat_emergency_overrides_closed():
+    """Un message de détresse reçoit le message d'urgence même si la
+    conversation est fermée (sécurité prioritaire)."""
+    setup()
+    called = {"count": 0}
+
+    def ai_never_called(*args, **kwargs):
+        called["count"] += 1
+        raise AssertionError("l'IA ne doit pas être appelée")
+
+    proxy.patient_ai.complete = ai_never_called
+    proxy.firebase_store.chat_closed = True
+
+    response = client.post(
+        "/api/patient/chat",
+        json={"message": "Je pense au suicide"},
+        headers={"Authorization": "Bearer bon-jeton"},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert called["count"] == 0
+    assert "3114" in payload["reply"]
+    print("OK message d'urgence prioritaire (conversation fermée)")
+
+
+def test_patient_chat_closed():
+    setup()
+    proxy.patient_ai.complete = fake_ai_complete
+    proxy.firebase_store.chat_closed = True
+
+    response = client.post(
+        "/api/patient/chat",
+        json={"message": "Bonjour"},
+        headers={"Authorization": "Bearer bon-jeton"},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["closed"] is True
+    assert "terminée" in payload["reply"]
+    print("OK conversation fermée -> invitation à prendre rendez-vous")
+
+
+def test_patient_chat_history():
+    setup()
+    proxy.patient_ai.complete = fake_ai_complete
+    client.post(
+        "/api/patient/chat",
+        json={"message": "Bonjour"},
+        headers={"Authorization": "Bearer bon-jeton"},
+    )
+    response = client.get(
+        "/api/patient/chat/history", headers={"Authorization": "Bearer bon-jeton"}
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert len(payload["messages"]) == 2
+    assert payload["open"] is True
+    assert "stats" in payload
+    print("OK /api/patient/chat/history")
+
+
+def test_admin_chat_settings_and_metrics():
+    setup()
+    response = client.post(
+        "/api/admin/patients/doc1/chat/settings",
+        json={"max_duration_days": 21},
+        headers=ADMIN,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["settings"]["maxDurationDays"] == 21
+
+    response = client.post(
+        "/api/admin/patients/doc1/chat/settings",
+        json={"closed": True},
+        headers=ADMIN,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["settings"]["closed"] is True
+
+    response = client.get("/api/admin/patients/doc1/chat", headers=ADMIN)
+    assert response.status_code == 200, response.text
+    assert "stats" in response.json()
+
+    response = client.delete("/api/admin/patients/doc1/chat", headers=ADMIN)
+    assert response.status_code == 200, response.text
+    print("OK réglages admin du chat IA")
+
+
+def test_admin_chat_requires_admin_password():
+    setup()
+    response = client.get("/api/admin/patients/doc1/chat")
+    assert response.status_code == 401, response.text
+    response = client.post(
+        "/api/admin/patients/doc1/chat/settings", json={"max_duration_days": 10}
+    )
+    assert response.status_code == 401, response.text
+    print("OK endpoints chat admin protégés")
+
+
 if __name__ == "__main__":
     setup()
     test_me_requires_token()
@@ -561,4 +823,13 @@ if __name__ == "__main__":
     test_patient_space_exposes_recommendations_only()
     test_admin_cancel_appointment()
     test_admin_cancel_unknown_appointment()
+    test_patient_chat_requires_token()
+    test_patient_chat_stores_exchange()
+    test_patient_chat_injects_therapist_prompt()
+    test_patient_chat_empty_message()
+    test_patient_chat_emergency_overrides_closed()
+    test_patient_chat_closed()
+    test_patient_chat_history()
+    test_admin_chat_settings_and_metrics()
+    test_admin_chat_requires_admin_password()
     print("\nTous les tests de l'API patient sont passés.")

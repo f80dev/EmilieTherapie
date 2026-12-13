@@ -50,6 +50,58 @@ export interface PatientSpace {
   recommendations: Recommendation[];
 }
 
+/** Message de la conversation IA. */
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  durationMs?: number;
+}
+
+/** Réglages de la conversation IA (durée max, fermeture). */
+export interface ChatSettings {
+  maxDurationDays?: number | null;
+  deadlineAt?: string | null;
+  closed: boolean;
+  startedAt?: string | null;
+  closedAt?: string | null;
+}
+
+/** Métriques de la conversation (durée + quantité d'échange). */
+export interface ChatStats {
+  messageCount: number;
+  userMessageCount: number;
+  assistantMessageCount: number;
+  exchangeCount: number;
+  firstMessageAt?: string | null;
+  lastMessageAt?: string | null;
+  spanMs: number;
+  activeMs: number;
+  averageResponseMs: number;
+  settings: ChatSettings;
+}
+
+/** Réponse de l'API chat. */
+export interface ChatResponse {
+  reply: string;
+  closed: boolean;
+  model?: string;
+  durationMs?: number;
+  messages: ChatMessage[];
+  stats: ChatStats;
+}
+
+/** Historique + état de la conversation. */
+export interface ChatHistoryResponse {
+  messages: ChatMessage[];
+  open: boolean;
+  reason?: string | null;
+  settings: ChatSettings;
+  stats: ChatStats;
+  aiAvailable: boolean;
+}
+
 /**
  * Accès à l'espace patient (API `/api/patient/*`).
  *
@@ -84,6 +136,27 @@ export class PatientService {
       this.http.post(
         `/api/patient/appointments/${encodeURIComponent(appointmentId)}/cancel`,
         {},
+        { headers },
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ chat IA
+  /** Historique de la conversation IA du patient. */
+  async getChatHistory(): Promise<ChatHistoryResponse> {
+    const headers = await this.authHeaders();
+    return firstValueFrom(
+      this.http.get<ChatHistoryResponse>('/api/patient/chat/history', { headers }),
+    );
+  }
+
+  /** Envoie un message à l'assistant IA. */
+  async sendChatMessage(message: string, sessionId?: string): Promise<ChatResponse> {
+    const headers = await this.authHeaders();
+    return firstValueFrom(
+      this.http.post<ChatResponse>(
+        '/api/patient/chat',
+        { message, session_id: sessionId ?? '' },
         { headers },
       ),
     );
