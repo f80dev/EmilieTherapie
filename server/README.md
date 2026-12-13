@@ -48,6 +48,9 @@ géré par **Firebase Authentication** (email + mot de passe).
 - Client IA : `patient_ai.py` (DeepSeek, API compatible OpenAI).
 - Import de l'historique existant : `backfill_firestore.py`.
 - Tests : `test_firebase_store.py`, `test_patient_api.py`.
+- Diagnostic de l'installation : `firebase_doctor.py` (Firestore, Auth, IA,
+  SMTP, configuration client, règles).
+- Déploiement Cloud Run : `deploy.sh <gcp-project-id> [region]`.
 
 L'espace admin (`/admin` → *Patients*) permet de : lister les patients,
 annuler un rendez-vous (Calendar + Firestore + email), envoyer un message,

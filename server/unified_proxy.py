@@ -958,12 +958,6 @@ def _require_admin(x_admin_password: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="Authentification admin requise")
 
 
-@app.get("/api/patient/health")
-def patient_health() -> dict[str, Any]:
-    """État de la configuration Firebase côté serveur."""
-    return {"status": "ok", "firebase": firebase_store.enabled}
-
-
 @app.get("/api/admin/patients")
 def admin_list_patients(
     x_admin_password: str | None = Header(default=None),
@@ -1267,8 +1261,15 @@ def _require_patient(authorization: str | None = Header(default=None)) -> Dict[s
 
 @app.get("/api/patient/health")
 def patient_health() -> dict[str, Any]:
-    """État de la configuration Firebase côté serveur."""
-    return {"status": "ok", "firebase": firebase_store.enabled}
+    """État de la configuration Firebase / IA côté serveur (diagnostic rapide)."""
+    return {
+        "status": "ok",
+        "firebase": firebase_store.enabled,
+        "ai": patient_ai.is_available(),
+        "aiModel": patient_ai.DEEPSEEK_MODEL,
+        "smtp": bool(os.environ.get("SMTP_PASSWORD", "").strip()),
+        "siteUrl": SITE_URL,
+    }
 
 
 @app.post("/api/patient/claim")

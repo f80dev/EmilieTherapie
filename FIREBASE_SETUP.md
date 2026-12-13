@@ -235,7 +235,46 @@ Les endpoints `/api/patient/*` (hors `access`) exigent l'en-tête
 
 ---
 
-## 7. Tests
+## 7. Diagnostic et déploiement
+
+### Diagnostic
+
+```bash
+cd server
+export FIREBASE_SERVICE_ACCOUNT="$(cat ~/firebase-service-account.json)"
+python3 firebase_doctor.py
+```
+
+Le script vérifie en un coup d'œil : variables d'environnement (compte de
+service, clé DeepSeek, SMTP, mot de passe admin), initialisation du SDK
+Admin, **écriture/lecture Firestore**, **gestion des comptes Firebase Auth**,
+localisation de la base, configuration côté client (`apiKey` / `appId`
+renseignés ?) et présence des règles Firestore.
+
+> État vérifié du projet `emilietherapie-46a79` (13/12/2025) : base Firestore
+> `(default)` en localisation **eur3** (Belgique, UE) — il n'est donc pas
+> nécessaire de définir `FIREBASE_DATABASE_ID` — et méthode de connexion
+> **Email/Mot de passe active**.
+
+### Déploiement du proxy
+
+```bash
+cd server
+./deploy.sh <gcp-project-id> [region]     # défaut : europe-west1
+```
+
+Le script lance le diagnostic, construit l'image et déploie sur Cloud Run avec
+les secrets (`FIREBASE_SERVICE_ACCOUNT`, `DEEPSEEK_API_KEY`) et les variables
+(`GOOGLE_ACCOUNT`, `SITE_URL`, `ADMIN_PASSWORD`).
+
+Point de santé après déploiement :
+
+```bash
+curl https://api.emiliepommier.fr/api/patient/health
+# {"status":"ok","firebase":true,"ai":true,"aiModel":"deepseek-chat",...}
+```
+
+## 8. Tests
 
 ```bash
 cd server
