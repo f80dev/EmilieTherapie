@@ -53,6 +53,7 @@ Variables d'environnement
 | `FIREBASE_SERVICE_ACCOUNT` | prod | JSON du compte de service (clé privée incluse). Secret Cloud Run. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | alternative | Chemin du fichier JSON du compte de service (ADC). |
 | `FIREBASE_PROJECT_ID` | optionnel | ID du projet Firebase (sinon déduit du compte de service). |
+| `FIREBASE_DATABASE_ID` | si base régionale | Nom complet de la base Firestore, ex. `projects/MON-PROJET/databases/europe-west1`. À définir si la base n'est pas en localisation par défaut. |
 | `DEEPSEEK_API_KEY` | chat IA | Clé API DeepSeek (secret Cloud Run). |
 | `DEEPSEEK_MODEL` | optionnel | Défaut `deepseek-chat`. |
 | `DEEPSEEK_BASE_URL` | optionnel | Défaut `https://api.deepseek.com`. |
@@ -249,7 +250,14 @@ class FirebaseStore:
                 raise FirebaseUnavailable(
                     f"Initialisation Firebase impossible: {exc}"
                 ) from exc
-        self._db = fb_firestore.client()
+        # Base Firestore régionale : il faut indiquer son nom complet
+        # (ex. "projects/MON-PROJET/databases/europe-west1"). Sans cette
+        # variable, le SDK Admin utilise la base "(default)".
+        database_id = os.environ.get("FIREBASE_DATABASE_ID", "").strip()
+        if database_id:
+            self._db = fb_firestore.client(database=database_id)
+        else:
+            self._db = fb_firestore.client()
         self._auth = firebase_admin.auth
 
     @property

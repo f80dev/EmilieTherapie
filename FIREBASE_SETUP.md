@@ -78,8 +78,12 @@ Les requêtes de l'espace admin sont authentifiées par l'en-tête
 1. Créez un projet sur <https://console.firebase.google.com> (région
    **europe-west1** recommandée pour des données de santé).
 2. **Authentication** → Sign-in method → activez **Email/Mot de passe**.
-3. **Firestore Database** → créez la base (mode production, région
-   `europe-west1`).
+3. **Firestore Database** → créez la base (mode production).
+   - Si vous la créez dans une localisation régionale (recommandé :
+     `europe-west1` pour des données de santé), elle **n'est pas** la base
+     `(default)` : indiquez alors sur le serveur
+     `FIREBASE_DATABASE_ID="projects/VOTRE-PROJET/databases/europe-west1"`.
+   - Si vous la créez en localisation par défaut, cette variable est inutile.
 4. **Paramètres du projet** → **Vos applications** → *Web* (`</>`) →
    enregistrez une application et copiez le bloc `firebaseConfig`.
 5. Renseignez ces valeurs dans **`src/environments/environment.prod.ts`**
@@ -134,6 +138,7 @@ avec le **SDK Admin** : il lui faut un **compte de service**.
    | Variable | Rôle |
    |---|---|
    | `FIREBASE_SERVICE_ACCOUNT` | JSON du compte de service (secret). **Requis.** |
+   | `FIREBASE_DATABASE_ID` | Si la base Firestore est régionale : `projects/PROJET/databases/europe-west1`. |
    | `GOOGLE_APPLICATION_CREDENTIALS` | Alternative : chemin du fichier JSON (ADC). |
    | `SITE_URL` | URL publique du site, utilisée dans les liens des emails. |
    | `ADMIN_PASSWORD` | Mot de passe de l'API d'administration (`/api/admin/*`). |
