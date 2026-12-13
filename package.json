@@ -8,6 +8,9 @@
     "version": "",
     "deploy_github": "ng build && gh-pages -d ./dist/emilietherapie/browser --repo https://github.com/f80dev/EmilieTherapie.git -f -t true -b site -m \\\"update from devnet\\\"\"",
     "deploy": "ng build && npx wrangler pages deploy dist/emilietherapie/browser --project-name=website",
+    "build:test": "ng build --configuration test",
+    "deploy:test": "ng build --configuration test && npx wrangler pages deploy dist/emilietherapie/browser --project-name=emilietherapie-test --commit-dirty=true",
+    "serve:test": "ng serve --configuration test",
     "watch": "ng build --watch --configuration development",
     "test": "ng test"
   },

@@ -12,8 +12,12 @@
  */
 export const environment = {
   production: true,
+  /** Affiche le bandeau « environnement de test » sur le site. */
+  isTestEnvironment: false,
   /** URL du proxy FastAPI déployé sur Cloud Run */
   apiBaseUrl: 'https://api.emiliepommier.fr',
+  /** URL publique du site (SEO, emails) */
+  siteUrl: 'https://emiliepommier.fr',
   firebase: {
     apiKey: 'VOTRE_API_KEY',
     authDomain: 'emilietherapie-46a79.firebaseapp.com',

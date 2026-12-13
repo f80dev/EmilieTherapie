@@ -59,6 +59,7 @@ ALLOWED_ORIGINS = [
     "https://f80dev.github.io",
     "https://emilietherapie.netlify.app",
     "https://emiliepommier.fr",
+    "https://test.emiliepommier.fr",
     "http://localhost:4200",
     "http://127.0.0.1:4200"
 ]

@@ -1,0 +1,45 @@
+name: Déploiement de l'environnement de test
+
+# Déploie test.emiliepommier.fr à chaque push sur la branche `test`.
+# Secrets requis (Settings → Secrets and variables → Actions) :
+#   - CLOUDFLARE_API_TOKEN  (Cloudflare Pages:Edit)
+#   - CLOUDFLARE_ACCOUNT_ID
+on:
+  push:
+    branches: [test]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-test
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    name: Build + déploiement Cloudflare Pages (test)
+
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
+
+      - name: Installation de Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installation des dépendances
+        run: npm ci
+
+      - name: Build de l'environnement de test
+        # L'URL de l'API de test est versionnée dans
+        # src/environments/environment.test.ts
+        run: npm run build:test
+
+      - name: Déploiement sur Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Sans --branch : il s'agit du déploiement « production » du projet
+          # Pages de test, celui qui alimente test.emiliepommier.fr
+          command: pages deploy dist/emilietherapie/browser --project-name=emilietherapie-test --commit-dirty=true

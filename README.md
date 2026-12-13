@@ -38,6 +38,21 @@ Activation : `DEEPSEEK_API_KEY` côté serveur (voir `FIREBASE_SETUP.md`).
 
 Installation et configuration : **[FIREBASE_SETUP.md](FIREBASE_SETUP.md)**.
 
+### Environnement de test
+
+Une instance de recette est prévue sur **test.emiliepommier.fr** (API
+`api-test.emiliepommier.fr`), avec ses propres données (Firebase et agenda
+Google), un bandeau « ENVIRONNEMENT DE TEST », aucune indexation et aucun
+envoi de statistiques Google Analytics.
+
+```bash
+npm run build:test      # build de test
+npm run deploy:test     # déploiement Cloudflare Pages (projet emilietherapie-test)
+npm run serve:test      # aperçu local avec la configuration de test
+```
+
+Guide complet : **[DEPLOY_TEST.md](DEPLOY_TEST.md)**.
+
 ## Development server
 
 To start a local development server, run:

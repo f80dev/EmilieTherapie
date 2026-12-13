@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { Meta, Title } from '@angular/platform-browser';
 import { Router, NavigationEnd } from '@angular/router';
 import { filter } from 'rxjs/operators';
+import { environment } from '../environments/environment';
 
 /**
  * SEO service : pose <title>, <meta description>, <link rel=canonical> et
@@ -17,8 +18,10 @@ export class SeoService {
   private readonly meta = inject(Meta);
   private readonly router = inject(Router);
 
-  private readonly siteUrl = 'https://emiliepommier.fr';
+  private readonly siteUrl = environment.siteUrl ?? 'https://emiliepommier.fr';
   private readonly defaultImage = `${this.siteUrl}/og-image.jpg`;
+  /** En environnement de test : pas d'indexation et titre suffixé. */
+  private readonly isTest = environment.isTestEnvironment;
 
   private currentCanonical?: HTMLLinkElement;
 
@@ -92,11 +95,19 @@ export class SeoService {
     const meta = this.routeMeta[normalized] ?? this.routeMeta['/'];
 
     // --- Title
-    this.title.setTitle(meta.title);
+    this.title.setTitle(this.isTest ? `[TEST] ${meta.title}` : meta.title);
 
     // --- Meta description
     this.meta.updateTag({ name: 'description', content: meta.description });
     this.meta.updateTag({ name: 'keywords', content: this.defaultKeywordsFor(normalized) });
+
+    // --- Environnement de test : aucune indexation
+    if (this.isTest) {
+      this.meta.updateTag({
+        name: 'robots',
+        content: 'noindex, nofollow, noarchive, nosnippet, noimageindex',
+      });
+    }
 
     // --- Open Graph
     const fullUrl = `${this.siteUrl}${normalized === '/' ? '/' : normalized}`;
@@ -134,7 +145,8 @@ export class SeoService {
       'thérapeute Paris, thérapie Paris 10e et 11e, approche trauma-informée, psychotraumatisme, Intelligence Relationnelle, François Le Doze, engagement thérapeutique conscient, guérison des trauma, guérison des blessures, blessure psychique, dissociation, dissociation structurelle, traumatisme développemental, trauma de négligence';
     const extra: Record<string, string> = {
       '/parcours': 'parcours thérapeute, formation, supervision, déontologie',
-      '/tarifs': 'tarifs thérapie, prix séance en présentiel, visio-consultation, séance au cabinet',
+      '/tarifs':
+        'tarifs thérapie, prix séance en présentiel, visio-consultation, séance au cabinet',
       '/via-carte':
         'QR code, carte de visite, réservation, premier échange offert, prise de rendez-vous',
       '/mentionslegales': 'mentions légales',

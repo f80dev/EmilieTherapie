@@ -235,7 +235,16 @@ Les endpoints `/api/patient/*` (hors `access`) exigent l'en-tête
 
 ---
 
-## 7. Diagnostic et déploiement
+## 7. Environnement de test
+
+Une instance de recette est prévue sur `test.emiliepommier.fr` : build
+dédié (`npm run build:test`), projet Cloudflare Pages `emilietherapie-test`,
+API `emilieproxy-test`, et — recommandé — un projet Firebase et un agenda
+Google séparés pour ne pas polluer les données de production.
+
+Voir **[DEPLOY_TEST.md](DEPLOY_TEST.md)**.
+
+## 8. Diagnostic et déploiement
 
 ### Diagnostic
 
@@ -274,7 +283,7 @@ curl https://api.emiliepommier.fr/api/patient/health
 # {"status":"ok","firebase":true,"ai":true,"aiModel":"deepseek-chat",...}
 ```
 
-## 8. Tests
+## 9. Tests
 
 ```bash
 cd server
