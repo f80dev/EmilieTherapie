@@ -51,6 +51,9 @@ class FakeDocument:
         data = self._db.docs.get(self._path)
         return dict(data) if data else {}
 
+    def delete(self):
+        self._db.docs.pop(self._path, None)
+
     def set(self, data, merge=False):
         current = self._db.docs.get(self._path, {})
         if merge and current:
@@ -236,6 +239,94 @@ def test_patient_space():
     print("OK patient_space")
 
 
+def test_notes():
+    store, _ = make_store()
+    patient = store.claim_patient("jean.dupont@example.com", "uid-1")
+    pid = patient["id"]
+
+    note = store.add_note(pid, "Travail sur le lien à la mère.")
+    assert note["content"] == "Travail sur le lien à la mère."
+    assert len(store.list_notes(pid)) == 1
+
+    try:
+        store.add_note(pid, "   ")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Une note vide doit être refusée")
+
+    assert store.delete_note(pid, note["id"])
+    assert len(store.list_notes(pid)) == 0
+    assert not store.delete_note(pid, note["id"])
+    print("OK notes")
+
+
+def test_recommendations():
+    store, _ = make_store()
+    patient = store.claim_patient("jean.dupont@example.com", "uid-1")
+    pid = patient["id"]
+
+    reco = store.add_recommendation(
+        pid, "Parler de son histoire", "example.com/livre", "Un livre sur le lien"
+    )
+    # L'URL est complétée si le protocole manque
+    assert reco["url"] == "https://example.com/livre"
+    assert reco["visibility"] == "patient"
+    assert len(store.list_recommendations(pid)) == 1
+
+    try:
+        store.add_recommendation(pid, "", "https://example.com")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Une recommandation sans titre doit être refusée")
+
+    assert store.delete_recommendation(pid, reco["id"])
+    print("OK recommandations")
+
+
+def test_prompts():
+    store, _ = make_store()
+    patient = store.claim_patient("jean.dupont@example.com", "uid-1")
+    pid = patient["id"]
+
+    prompt = store.add_prompt(pid, "Préparation de séance", "Relancer sur le travail de.CASCADE.")
+    assert prompt["title"] == "Préparation de séance"
+    assert len(store.list_prompts(pid)) == 1
+
+    try:
+        store.add_prompt(pid, "Titre", "")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Un prompt vide doit être refusé")
+
+    assert store.delete_prompt(pid, prompt["id"])
+    print("OK prompts")
+
+
+def test_patient_detail_aggregates():
+    store, _ = make_store()
+    patient = store.claim_patient("jean.dupont@example.com", "uid-1")
+    pid = patient["id"]
+    store.add_note(pid, "Note 1")
+    store.add_recommendation(pid, "Livre", "https://example.com")
+    store.add_prompt(pid, "Prompt", "Contenu")
+
+    detail = store.patient_detail(pid)
+    assert detail["patient"]["email"] == "jean.dupont@example.com"
+    assert len(detail["notes"]) == 1
+    assert len(detail["recommendations"]) == 1
+    assert len(detail["prompts"]) == 1
+
+    # Les notes et prompts ne doivent jamais fuiter dans l'espace patient
+    space = store.patient_space(patient)
+    assert "notes" not in space
+    assert "prompts" not in space
+    assert len(space["recommendations"]) == 1
+    print("OK patient_detail / cloisonnement")
+
+
 if __name__ == "__main__":
     test_normalize_email()
     test_patient_doc_id_is_stable_and_not_readable()
@@ -246,4 +337,8 @@ if __name__ == "__main__":
     test_claim_and_conflict()
     test_find_patient_by_uid()
     test_patient_space()
+    test_notes()
+    test_recommendations()
+    test_prompts()
+    test_patient_detail_aggregates()
     print("\nTous les tests firebase_store sont passés.")

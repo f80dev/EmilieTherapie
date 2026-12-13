@@ -31,6 +31,25 @@ humaine.
 
 ---
 
+## 1 bis. L'espace admin (`/admin` → *Patients*)
+
+La partie *Patients* de l'espace admin permet de suivre chaque patient :
+
+| Fonctionnalité | Détail |
+|---|---|
+| **Liste des patients** | Nom, email, téléphone, nombre de rendez-vous, notes, recommandations, prompts, dernier rendez-vous, date d'envoi des accès. |
+| **Fiche du patient** | Onglet *Rendez-vous* (à venir / passés / annulés), *Notes*, *Recommandations*, *Prompts*. |
+| **Annuler un rendez-vous** | Supprime l'évènement Google Calendar, passe le rendez-vous en `cancelled` et envoie un email d'annulation au patient (motif facultatif). |
+| **Envoyer un message** | Email au patient (sujet + corps), signature « Bien à vous, Emilie Pommier » ajoutée automatiquement. |
+| **Recommandations de lecture** | Lien + titre + commentaire : **visibles dans l'espace du patient**. |
+| **Notes** | Notes personnelles : **jamais visibles** du patient. |
+| **Prompts** | Consignes de travail attachées au patient ; utilisables comme trame de message (sélecteur dans le composeur) ou pour préparer une séance. |
+
+Les requêtes de l'espace admin sont authentifiées par l'en-tête
+`X-Admin-Password` (mot de passe saisi à la connexion admin).
+
+---
+
 ## 2. Mise en place du projet Firebase
 
 1. Créez un projet sur <https://console.firebase.google.com> (région
@@ -152,18 +171,33 @@ leur mot de passe.
 
 ## 6. Points d'API
 
+### Patient (jeton Firebase ID requis)
+
 | Méthode | Route | Description |
 |---|---|---|
 | GET | `/api/patient/health` | État de la configuration Firebase |
-| POST | `/api/patient/access` | Envoie/réinitialise les identifiants (admin) |
 | POST | `/api/patient/claim` | Rattache la fiche patient au compte connecté |
-| GET | `/api/patient/me` | Profil + rendez-vous du patient connecté |
+| GET | `/api/patient/me` | Profil + rendez-vous + recommandations |
 | POST | `/api/patient/appointments/{id}/cancel` | Demande d'annulation |
-| GET | `/api/admin/patients` | Liste des patients (admin) |
 
-Les endpoints `/api/patient/*` exigent l'en-tête
-`Authorization: Bearer <idToken>` ; `/api/admin/*` exigent
-`X-Admin-Password`.
+### Admin (en-tête `X-Admin-Password` requis)
+
+| Méthode | Route | Description |
+|---|---|---|
+| POST | `/api/patient/access` | Envoie/réinitialise les identifiants |
+| GET | `/api/admin/patients` | Liste des patients |
+| GET | `/api/admin/patients/{id}` | Fiche complète (RDV, notes, recommandations, prompts) |
+| POST | `/api/admin/patients/{id}/notes` | Créer une note |
+| DELETE | `/api/admin/patients/{id}/notes/{note_id}` | Supprimer une note |
+| POST | `/api/admin/patients/{id}/recommendations` | Ajouter une recommandation de lecture |
+| DELETE | `/api/admin/patients/{id}/recommendations/{id}` | Supprimer une recommandation |
+| POST | `/api/admin/patients/{id}/prompts` | Ajouter un prompt |
+| DELETE | `/api/admin/patients/{id}/prompts/{id}` | Supprimer un prompt |
+| POST | `/api/admin/patients/{id}/message` | Envoyer un email au patient |
+| POST | `/api/admin/patients/{id}/appointments/{id}/cancel` | Annuler un rendez-vous |
+
+Les endpoints `/api/patient/*` (hors `access`) exigent l'en-tête
+`Authorization: Bearer <idToken>`.
 
 ---
 

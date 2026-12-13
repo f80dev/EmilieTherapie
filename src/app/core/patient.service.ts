@@ -34,10 +34,20 @@ export interface Patient {
   createdAt?: string;
 }
 
+/** Recommandation de lecture envoyée par Emilie (visible par le patient). */
+export interface Recommendation {
+  id: string;
+  title: string;
+  url: string;
+  description?: string;
+  createdAt?: string;
+}
+
 /** Charge utile de l'espace patient. */
 export interface PatientSpace {
   patient: Patient;
   appointments: Appointment[];
+  recommendations: Recommendation[];
 }
 
 /**

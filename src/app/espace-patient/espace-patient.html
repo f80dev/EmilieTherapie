@@ -287,6 +287,32 @@
           </mat-card>
         }
       }
+
+      <!-- Recommandations de lecture -->
+      @if (recommendations().length > 0) {
+        <section class="ep-section">
+          <h2>Vos recommandations de lecture</h2>
+          <div class="ep-list">
+            @for (recommendation of recommendations(); track recommendation.id) {
+              <mat-card class="ep-card ep-recommendation">
+                <a
+                  class="ep-reco-link"
+                  [href]="recommendation.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <mat-icon>link</mat-icon>
+                  {{ recommendation.title }}
+                  <mat-icon class="ep-external">open_in_new</mat-icon>
+                </a>
+                @if (recommendation.description) {
+                  <p class="ep-hint">{{ recommendation.description }}</p>
+                }
+              </mat-card>
+            }
+          </div>
+        </section>
+      }
     }
   </div>
 </div>

@@ -59,7 +59,10 @@
 
   <div class="content">
     @if (showPatients()) {
-      <div class="patients-panel">
+      @if (selectedPatientId(); as patientId) {
+        <app-patient-detail [patientId]="patientId" (closed)="closePatient()" />
+      } @else {
+        <div class="patients-panel">
         @if (loadingPatients()) {
           <p class="loading">Chargement des patients...</p>
         } @else if (patients().length === 0) {
@@ -88,6 +91,17 @@
                     <span class="badge tentative">
                       {{ patient.upcomingCount }} à venir
                     </span>
+                    @if (patient.notesCount) {
+                      <span class="badge">{{ patient.notesCount }} note(s)</span>
+                    }
+                    @if (patient.recommendationsCount) {
+                      <span class="badge">
+                        {{ patient.recommendationsCount }} recommandation(s)
+                      </span>
+                    }
+                    @if (patient.promptsCount) {
+                      <span class="badge">{{ patient.promptsCount }} prompt(s)</span>
+                    }
                     @if (patient.accessSentAt) {
                       <span class="badge">
                         Accès envoyé le {{ formatDateTime(patient.accessSentAt) }}
@@ -104,6 +118,10 @@
                   }
                 </mat-card-content>
                 <mat-card-actions>
+                  <button mat-button color="primary" (click)="openPatient(patient.id)">
+                    <mat-icon>folder_open</mat-icon>
+                    Fiche du patient
+                  </button>
                   <button
                     mat-button
                     color="primary"
@@ -126,7 +144,8 @@
             }
           </div>
         }
-      </div>
+        </div>
+      }
     } @else if (loading()) {
       <div class="loading">
         <p>Chargement des événements...</p>

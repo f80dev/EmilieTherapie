@@ -1,6 +1,6 @@
 import { Component, signal, inject, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -14,7 +14,8 @@ import {
   PatientAccessDialog,
   PatientAccessData,
 } from './patient-access-dialog/patient-access-dialog';
-import { AuthService } from './auth.service';
+import { PatientDetail } from './patient-detail/patient-detail';
+import { PatientAdminService, PatientSummary } from './patient-admin.service';
 import * as QRCode from 'qrcode';
 import { dateToStr, read_email_template } from '../../main';
 
@@ -26,20 +27,6 @@ interface CalendarEvent {
   end: string;
   status: string;
   colorId: string;
-}
-
-/** Résumé d'un patient (API /api/admin/patients). */
-export interface PatientSummary {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  phone: string;
-  accessCreatedAt?: string | null;
-  accessSentAt?: string | null;
-  appointmentCount: number;
-  upcomingCount: number;
-  lastAppointment?: { start?: string; status?: string } | null;
 }
 
 @Component({
@@ -54,6 +41,7 @@ export interface PatientSummary {
     MatSnackBarModule,
     MatDialogModule,
     MatTabsModule,
+    PatientDetail,
   ],
   templateUrl: './admin.html',
   styleUrl: './admin.scss',
@@ -62,7 +50,7 @@ export class Admin implements OnInit, OnDestroy {
   private http = inject(HttpClient);
   private snackBar = inject(MatSnackBar);
   private dialog = inject(MatDialog);
-  private auth = inject(AuthService);
+  private patientAdmin = inject(PatientAdminService);
 
   pendingEvents = signal<CalendarEvent[]>([]);
   loading = signal(false);
@@ -75,6 +63,8 @@ export class Admin implements OnInit, OnDestroy {
   patients = signal<PatientSummary[]>([]);
   loadingPatients = signal(false);
   sendingAccess = signal<string | null>(null);
+  /** Patient dont la fiche détaillée est ouverte (null = liste). */
+  selectedPatientId = signal<string | null>(null);
 
   private refreshIntervalId: ReturnType<typeof setInterval> | null = null;
   private readonly REFRESH_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
@@ -271,39 +261,39 @@ export class Admin implements OnInit, OnDestroy {
   }
 
   // ------------------------------------------------------- espace patient
-  /** En-tête d'authentification de l'espace admin. */
-  private adminHeaders(): HttpHeaders {
-    return new HttpHeaders({ 'X-Admin-Password': this.auth.password() });
-  }
-
   togglePatients(): void {
     this.showPatients.set(!this.showPatients());
+    this.selectedPatientId.set(null);
     if (this.showPatients()) {
       this.loadPatients();
     }
   }
 
+  openPatient(patientId: string): void {
+    this.selectedPatientId.set(patientId);
+  }
+
+  closePatient(): void {
+    this.selectedPatientId.set(null);
+    this.loadPatients();
+  }
+
   loadPatients(): void {
     this.loadingPatients.set(true);
-    this.http
-      .get<{ patients: PatientSummary[] }>('/api/admin/patients', {
-        headers: this.adminHeaders(),
-      })
-      .subscribe({
-        next: (response) => {
-          this.patients.set(response.patients ?? []);
-          this.loadingPatients.set(false);
-        },
-        error: (err) => {
-          console.error('Failed to load patients:', err);
-          this.loadingPatients.set(false);
-          this.snackBar.open(
-            'Erreur lors du chargement des patients (Firebase configuré ?)',
-            'Fermer',
-            { duration: 4000 },
-          );
-        },
-      });
+    this.patientAdmin.listPatients().then(
+      (response) => {
+        this.patients.set(response.patients ?? []);
+        this.loadingPatients.set(false);
+      },
+      () => {
+        this.loadingPatients.set(false);
+        this.snackBar.open(
+          'Erreur lors du chargement des patients (Firebase configuré ?)',
+          'Fermer',
+          { duration: 4000 },
+        );
+      },
+    );
   }
 
   /**
@@ -312,18 +302,10 @@ export class Admin implements OnInit, OnDestroy {
    */
   sendPatientAccess(patient: PatientSummary, reset: boolean): void {
     this.sendingAccess.set(patient.id);
-    this.http
-      .post<{ status: string; email: string; password?: string }>(
-        '/api/patient/access',
-        {
-          email: patient.email,
-          first_name: patient.firstName ?? '',
-          reset,
-        },
-        { headers: this.adminHeaders() },
-      )
-      .subscribe({
-        next: (response) => {
+    this.patientAdmin
+      .sendAccess(patient.email, patient.firstName ?? '', reset)
+      .then(
+        (response) => {
           this.sendingAccess.set(null);
           this.dialog.open(PatientAccessDialog, {
             width: '520px',
@@ -336,8 +318,7 @@ export class Admin implements OnInit, OnDestroy {
           });
           this.loadPatients();
         },
-        error: (err) => {
-          console.error('Failed to send patient access:', err);
+        (err) => {
           this.sendingAccess.set(null);
           this.snackBar.open(
             err?.error?.detail ?? "Erreur lors de l'envoi des accès",
@@ -345,7 +326,7 @@ export class Admin implements OnInit, OnDestroy {
             { duration: 5000 },
           );
         },
-      });
+      );
   }
 
   patientName(patient: PatientSummary): string {

@@ -17,6 +17,7 @@ import {
   AppointmentStatus,
   PatientService,
   PatientSpace,
+  Recommendation,
   humanizeError,
 } from '../core/patient.service';
 
@@ -94,6 +95,9 @@ export class EspacePatient implements OnInit {
       })
       .sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''));
   });
+
+  /** Recommandations de lecture envoyées par Emilie. */
+  readonly recommendations = computed<Recommendation[]>(() => this.space()?.recommendations ?? []);
 
   constructor() {
     // Réagit aux changements d'état d'authentification Firebase.

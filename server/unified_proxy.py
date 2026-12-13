@@ -1003,6 +1003,242 @@ def admin_send_patient_access(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Espace admin — gestion complète de la fiche patient
+#
+#   GET    /api/admin/patients                          liste des patients
+#   GET    /api/admin/patients/{id}                     fiche complète
+#   POST   /api/admin/patients/{id}/notes               créer une note
+#   DELETE /api/admin/patients/{id}/notes/{note_id}     supprimer une note
+#   POST   /api/admin/patients/{id}/recommendations      ajouter une reco
+#   DELETE /api/admin/patients/{id}/recommendations/{r}  supprimer une reco
+#   POST   /api/admin/patients/{id}/prompts              ajouter un prompt
+#   DELETE /api/admin/patients/{id}/prompts/{p}          supprimer un prompt
+#   POST   /api/admin/patients/{id}/message              envoyer un email
+#   POST   /api/admin/patients/{id}/appointments/{a}/cancel  annuler un RDV
+# ---------------------------------------------------------------------------
+
+
+def _patient_or_404(patient_id: str) -> Dict[str, Any]:
+    """Vérifie que la fiche patient existe (404 sinon)."""
+    detail = firebase_store.patient_detail(patient_id)
+    if not detail.get("patient", {}).get("email"):
+        raise HTTPException(status_code=404, detail="Patient introuvable")
+    return detail
+
+
+@app.get("/api/admin/patients/{patient_id}")
+def admin_get_patient(
+    patient_id: str,
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Fiche complète d'un patient : RDV, notes, recommandations, prompts."""
+    _require_admin(x_admin_password)
+    return _patient_or_404(patient_id)
+
+
+@app.post("/api/admin/patients/{patient_id}/notes")
+def admin_add_note(
+    patient_id: str,
+    body: dict[str, Any],
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Ajoute une note sur le patient (usage interne, invisible du patient)."""
+    _require_admin(x_admin_password)
+    _patient_or_404(patient_id)
+    try:
+        note = firebase_store.add_note(patient_id, str(body.get("content", "")))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"note": note}
+
+
+@app.delete("/api/admin/patients/{patient_id}/notes/{note_id}")
+def admin_delete_note(
+    patient_id: str,
+    note_id: str,
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Supprime une note."""
+    _require_admin(x_admin_password)
+    if not firebase_store.delete_note(patient_id, note_id):
+        raise HTTPException(status_code=404, detail="Note introuvable")
+    return {"deleted": note_id}
+
+
+@app.post("/api/admin/patients/{patient_id}/recommendations")
+def admin_add_recommendation(
+    patient_id: str,
+    body: dict[str, Any],
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Ajoute une recommandation de lecture (visible dans l'espace patient)."""
+    _require_admin(x_admin_password)
+    _patient_or_404(patient_id)
+    try:
+        recommendation = firebase_store.add_recommendation(
+            patient_id,
+            str(body.get("title", "")),
+            str(body.get("url", "")),
+            str(body.get("description", "") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"recommendation": recommendation}
+
+
+@app.delete("/api/admin/patients/{patient_id}/recommendations/{recommendation_id}")
+def admin_delete_recommendation(
+    patient_id: str,
+    recommendation_id: str,
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Supprime une recommandation de lecture."""
+    _require_admin(x_admin_password)
+    if not firebase_store.delete_recommendation(patient_id, recommendation_id):
+        raise HTTPException(status_code=404, detail="Recommandation introuvable")
+    return {"deleted": recommendation_id}
+
+
+@app.post("/api/admin/patients/{patient_id}/prompts")
+def admin_add_prompt(
+    patient_id: str,
+    body: dict[str, Any],
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Ajoute un prompt attaché au patient (usage interne)."""
+    _require_admin(x_admin_password)
+    _patient_or_404(patient_id)
+    try:
+        prompt = firebase_store.add_prompt(
+            patient_id,
+            str(body.get("title", "")),
+            str(body.get("content", "")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"prompt": prompt}
+
+
+@app.delete("/api/admin/patients/{patient_id}/prompts/{prompt_id}")
+def admin_delete_prompt(
+    patient_id: str,
+    prompt_id: str,
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Supprime un prompt du patient."""
+    _require_admin(x_admin_password)
+    if not firebase_store.delete_prompt(patient_id, prompt_id):
+        raise HTTPException(status_code=404, detail="Prompt introuvable")
+    return {"deleted": prompt_id}
+
+
+@app.post("/api/admin/patients/{patient_id}/message")
+def admin_send_message(
+    patient_id: str,
+    body: dict[str, Any],
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Envoie un email au patient.
+
+    Body : ``{"subject": "...", "body": "...", "html": false}``
+    """
+    _require_admin(x_admin_password)
+    detail = _patient_or_404(patient_id)
+    patient = detail["patient"]
+
+    subject = str(body.get("subject", "") or "").strip()
+    message_body = str(body.get("body", "") or "").strip()
+    if not subject:
+        raise HTTPException(status_code=400, detail="Le sujet est vide")
+    if not message_body:
+        raise HTTPException(status_code=400, detail="Le message est vide")
+
+    first_name = patient.get("firstName") or ""
+    last_name = patient.get("lastName") or ""
+    signature = f"\n\nBien à vous,\nEmilie Pommier\nThérapeute"
+    if first_name:
+        signature = f"\n\nBien à vous,{first_name}\nEmilie Pommier\nThérapeute"
+    elif last_name:
+        signature = f"\n\nBien à vous,\nEmilie Pommier\nThérapeute"
+
+    send_email_smtp(
+        patient["email"],
+        subject,
+        f"{message_body}{signature}",
+        is_html=bool(body.get("html", False)),
+    )
+    logger.info("Message envoyé au patient %s", patient["email"])
+    return {"status": "sent", "to": patient["email"], "subject": subject}
+
+
+@app.post("/api/admin/patients/{patient_id}/appointments/{appointment_id}/cancel")
+def admin_cancel_appointment(
+    patient_id: str,
+    appointment_id: str,
+    body: dict[str, Any],
+    x_admin_password: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Annule un rendez-vous (Firestore + Google Calendar + email patient).
+
+    Body : ``{"reason": "...", "send_email": true}``
+    """
+    _require_admin(x_admin_password)
+    detail = _patient_or_404(patient_id)
+    patient = detail["patient"]
+
+    appointment = next(
+        (a for a in detail.get("appointments", []) if a.get("id") == appointment_id),
+        None,
+    )
+    if not appointment:
+        raise HTTPException(status_code=404, detail="Rendez-vous introuvable")
+
+    reason = str(body.get("reason", "") or "").strip()
+    send_email = bool(body.get("send_email", True))
+
+    calendar_event_id = appointment.get("calendarEventId") or appointment_id
+
+    # 1) Suppression de l'évènement Google Calendar (le patient reçoit
+    #    l'email d'annulation via la route habituelle)
+    if calendar_event_id:
+        try:
+            service = get_calendar_service()
+            event = (
+                service.events()
+                .get(calendarId=EMAIL, eventId=calendar_event_id)
+                .execute()
+            )
+            service.events().delete(
+                calendarId=EMAIL, eventId=calendar_event_id
+            ).execute()
+            if send_email:
+                email_subject = "Annulation de votre rendez-vous"
+                email_body = (
+                    f"Bonjour {patient.get('firstName', '').strip() or ''},\n\n"
+                    f"Votre rendez-vous du {appointment.get('start', '')[:10]} "
+                    "a été annulé.\n\n"
+                    + (f"Motif : {reason}\n\n" if reason else "")
+                    + "N'hésitez pas à me recontacter pour reprendre un rendez-vous.\n\n"
+                    "Bien à vous,\nEmilie Pommier\nThérapeute"
+                )
+                send_email_smtp(patient["email"], email_subject, email_body, is_html=False)
+        except Exception as exc:
+            logger.error("Suppression de l'évènement Calendar impossible: %s", exc)
+
+    # 2) Statut Firestore
+    firebase_store.set_appointment_status(
+        patient["email"], calendar_event_id, STATUS_CANCELLED
+    )
+
+    logger.info("Rendez-vous annulé pour %s", patient["email"])
+    return {
+        "status": STATUS_CANCELLED,
+        "appointmentId": appointment_id,
+        "emailSent": send_email,
+    }
+
+
 def _require_patient(authorization: str | None = Header(default=None)) -> Dict[str, Any]:
     """Vérifie le jeton Firebase ID et retourne ses claims (uid, email...)."""
     if not authorization or not authorization.lower().startswith("bearer "):

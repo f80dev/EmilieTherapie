@@ -17,7 +17,9 @@ retrouve l'historique de ses rendez-vous.
   n'accède jamais directement à Firestore : tout passe par le proxy
   (`/api/patient/*`), qui vérifie le jeton Firebase du patient.
 - Espace **admin** (`/admin` → onglet *Patients*) : liste des patients,
-  envoi / réinitialisation des identifiants.
+  fiche détaillée (rendez-vous, notes internes, recommandations de lecture,
+  prompts), annulation d'un rendez-vous, envoi de messages, envoi /
+  réinitialisation des identifiants.
 
 Installation et configuration : **[FIREBASE_SETUP.md](FIREBASE_SETUP.md)**.
 

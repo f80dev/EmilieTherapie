@@ -21,6 +21,12 @@ Expose les endpoints Google Calendar / Tasks + admin + MCP + psybot.
 | GET  | `/api/patient/me`                      | Profil + rendez-vous du patient connecté |
 | POST | `/api/patient/appointments/{id}/cancel` | Demande d'annulation d'un rendez-vous |
 | GET  | `/api/admin/patients`                  | Liste des patients (admin) |
+| GET  | `/api/admin/patients/{id}`              | Fiche complète d'un patient (admin) |
+| POST | `/api/admin/patients/{id}/notes`        | Créer une note sur le patient |
+| POST | `/api/admin/patients/{id}/recommendations` | Ajouter une recommandation de lecture |
+| POST | `/api/admin/patients/{id}/prompts`       | Ajouter un prompt attaché au patient |
+| POST | `/api/admin/patients/{id}/message`       | Envoyer un email au patient |
+| POST | `/api/admin/patients/{id}/appointments/{a}/cancel` | Annuler un rendez-vous |
 | ... | (cf. `unified_proxy.py` pour la liste complète) | |
 
 ## Espace patient (Firebase)
@@ -36,6 +42,11 @@ géré par **Firebase Authentication** (email + mot de passe).
 - Module de stockage : `firebase_store.py` (SDK Admin).
 - Import de l'historique existant : `backfill_firestore.py`.
 - Tests : `test_firebase_store.py`, `test_patient_api.py`.
+
+L'espace admin (`/admin` → *Patients*) permet de : lister les patients,
+annuler un rendez-vous (Calendar + Firestore + email), envoyer un message,
+ajouter des **notes** (internes), des **recommandations de lecture** (visibles
+dans l'espace patient) et des **prompts** attachés au patient.
 
 Configuration complète : `../FIREBASE_SETUP.md`.
 

@@ -13,16 +13,26 @@ Architecture de sécurité
 Modèle de données
 ------------------
 ```
-patients/{patientId}                       # patientId = email normalisé
+patients/{patientId}                       # patientId = hash de l'email
   email, firstName, lastName, phone
   firebaseUid: null | "<uid>"              # rempli à la création du compte
+  accessCreatedAt, accessSentAt             # création / envoi des identifiants
   createdAt, updatedAt (ISO 8601)
 
 patients/{patientId}/appointments/{apptId} # apptId = id évènement Google Calendar
   calendarEventId, title, start, end        # ISO 8601 avec fuseau
   type, medium, lieu, duration              # minutes
-  status: pending | confirmed | cancelled
+  status: pending | confirmed | cancelled | cancel_requested
   createdAt, updatedAt
+
+patients/{patientId}/notes/{noteId}         # usage interne, invisible du patient
+  content, createdAt
+
+patients/{patientId}/recommendations/{id}   # visibles dans l'espace patient
+  title, url, description, createdAt
+
+patients/{patientId}/prompts/{id}           # usage interne (trames de travail)
+  title, content, createdAt
 ```
 
 Variables d'environnement
@@ -43,6 +53,7 @@ import logging
 import os
 import re
 import secrets
+import uuid
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -358,6 +369,9 @@ class FirebaseStore:
                         "accessSentAt": data.get("accessSentAt"),
                         "appointmentCount": len(appointments),
                         "upcomingCount": len(upcoming),
+                        "notesCount": len(self.list_notes(doc.id)),
+                        "recommendationsCount": len(self.list_recommendations(doc.id)),
+                        "promptsCount": len(self.list_prompts(doc.id)),
                         "lastAppointment": last_appointment,
                     }
                 )
@@ -461,6 +475,126 @@ class FirebaseStore:
 
         return {"id": doc_id, **{**data, **payload}}
 
+    # ------------------------------- notes / recommandations / prompts patient
+    def _subcollection(self, patient_id: str, name: str):
+        return self._patients_ref().document(patient_id).collection(name)
+
+    def _list_subcollection(self, patient_id: str, name: str) -> List[Dict[str, Any]]:
+        items: List[Dict[str, Any]] = []
+        try:
+            for doc in self._subcollection(patient_id, name).stream():
+                items.append({"id": doc.id, **(doc.to_dict() or {})})
+        except Exception as exc:  # pragma: no cover
+            logger.error("Lecture de %s impossible: %s", name, exc)
+            return []
+        items.sort(key=lambda item: item.get("createdAt") or "", reverse=True)
+        return items
+
+    def _add_subcollection_item(
+        self, patient_id: str, name: str, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        doc_id = uuid.uuid4().hex[:16]
+        data = {**payload, "createdAt": _now_iso(), "updatedAt": _now_iso()}
+        self._subcollection(patient_id, name).document(doc_id).set(data)
+        return {"id": doc_id, **data}
+
+    def _delete_subcollection_item(self, patient_id: str, name: str, item_id: str) -> bool:
+        try:
+            ref = self._subcollection(patient_id, name).document(item_id)
+            if not ref.get().exists:
+                return False
+            ref.delete()
+            return True
+        except Exception as exc:  # pragma: no cover
+            logger.error("Suppression de %s/%s impossible: %s", name, item_id, exc)
+            return False
+
+    # -- notes (usage interne thérapeute, jamais visibles du patient) --------
+    def list_notes(self, patient_id: str) -> List[Dict[str, Any]]:
+        return self._list_subcollection(patient_id, "notes")
+
+    def add_note(self, patient_id: str, content: str) -> Dict[str, Any]:
+        content = (content or "").strip()
+        if not content:
+            raise ValueError("Le contenu de la note est vide")
+        return self._add_subcollection_item(
+            patient_id, "notes", {"content": content, "visibility": "therapist"}
+        )
+
+    def delete_note(self, patient_id: str, note_id: str) -> bool:
+        return self._delete_subcollection_item(patient_id, "notes", note_id)
+
+    # -- recommandations de lecture (visibles dans l'espace patient) ---------
+    def list_recommendations(self, patient_id: str) -> List[Dict[str, Any]]:
+        return self._list_subcollection(patient_id, "recommendations")
+
+    def add_recommendation(
+        self, patient_id: str, title: str, url: str, description: str = ""
+    ) -> Dict[str, Any]:
+        title = (title or "").strip()
+        url = (url or "").strip()
+        if not title:
+            raise ValueError("Le titre de la recommandation est vide")
+        if not url:
+            raise ValueError("Le lien de la recommandation est vide")
+        if not url.lower().startswith(("http://", "https://")):
+            url = f"https://{url}"
+        return self._add_subcollection_item(
+            patient_id,
+            "recommendations",
+            {
+                "title": title,
+                "url": url,
+                "description": (description or "").strip(),
+                "visibility": "patient",
+            },
+        )
+
+    def delete_recommendation(self, patient_id: str, item_id: str) -> bool:
+        return self._delete_subcollection_item(patient_id, "recommendations", item_id)
+
+    # -- prompts attachés au patient (usage interne) -------------------------
+    def list_prompts(self, patient_id: str) -> List[Dict[str, Any]]:
+        return self._list_subcollection(patient_id, "prompts")
+
+    def add_prompt(self, patient_id: str, title: str, content: str) -> Dict[str, Any]:
+        title = (title or "").strip()
+        content = (content or "").strip()
+        if not title:
+            raise ValueError("Le titre du prompt est vide")
+        if not content:
+            raise ValueError("Le contenu du prompt est vide")
+        return self._add_subcollection_item(
+            patient_id,
+            "prompts",
+            {"title": title, "content": content, "visibility": "therapist"},
+        )
+
+    def delete_prompt(self, patient_id: str, item_id: str) -> bool:
+        return self._delete_subcollection_item(patient_id, "prompts", item_id)
+
+    def patient_detail(self, patient_id: str) -> Dict[str, Any]:
+        """Fiche complète d'un patient (espace admin)."""
+        snapshot = self._patients_ref().document(patient_id).get()
+        patient = snapshot.to_dict() if snapshot.exists else {}
+        return {
+            "patient": {
+                "id": patient_id,
+                "email": patient.get("email", ""),
+                "firstName": patient.get("firstName", ""),
+                "lastName": patient.get("lastName", ""),
+                "phone": patient.get("phone", ""),
+                "createdAt": patient.get("createdAt"),
+                "accessCreatedAt": patient.get("accessCreatedAt"),
+                "accessSentAt": patient.get("accessSentAt"),
+                "firebaseUid": patient.get("firebaseUid"),
+            },
+            "appointments": self.list_appointments(patient_id),
+            "notes": self.list_notes(patient_id),
+            "recommendations": self.list_recommendations(patient_id),
+            "prompts": self.list_prompts(patient_id),
+        }
+
     # ----------------------------------------------------------- rendez-vous
     def save_appointment(
         self,
@@ -562,7 +696,11 @@ class FirebaseStore:
         return appointments
 
     def patient_space(self, patient: Dict[str, Any]) -> Dict[str, Any]:
-        """Construit la charge utile renvoyée au client (profil + rendez-vous)."""
+        """Construit la charge utile renvoyée au client (profil + rendez-vous).
+
+        Seules les recommandations de lecture sont visibles du patient : les
+        notes et les prompts restent dans l'espace admin.
+        """
         patient_id = patient.get("id", "")
         return {
             "patient": {
@@ -574,6 +712,7 @@ class FirebaseStore:
                 "createdAt": patient.get("createdAt"),
             },
             "appointments": self.list_appointments(patient_id),
+            "recommendations": self.list_recommendations(patient_id),
         }
 
 

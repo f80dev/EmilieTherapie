@@ -1,0 +1,312 @@
+<div class="patient-detail">
+  <header class="pd-header">
+    <button mat-icon-button (click)="closed.emit()" aria-label="Retour à la liste des patients">
+      <mat-icon>arrow_back</mat-icon>
+    </button>
+    <div class="pd-identity">
+      <h2>{{ patientName() }}</h2>
+      <span class="pd-email">{{ detail()?.patient?.email }}</span>
+    </div>
+    <button mat-flat-button color="primary" (click)="openMessageDialog()">
+      <mat-icon>send</mat-icon>
+      Envoyer un message
+    </button>
+  </header>
+
+  @if (loading()) {
+    <div class="pd-loading">
+      <mat-spinner diameter="36"></mat-spinner>
+    </div>
+  } @else if (detail(); as data) {
+    <div class="pd-meta">
+      @if (data.patient.phone) {
+        <span><mat-icon inline>call</mat-icon> {{ data.patient.phone }}</span>
+      }
+      @if (data.patient.accessSentAt) {
+        <span>
+          <mat-icon inline>mail</mat-icon>
+          Accès envoyé le {{ formatDateTime(data.patient.accessSentAt) }}
+        </span>
+      } @else {
+        <span class="pd-warning"> <mat-icon inline>warning</mat-icon> Aucun accès envoyé </span>
+      }
+    </div>
+
+    <mat-tab-group class="pd-tabs">
+      <!-- ------------------------------------------------ rendez-vous -->
+      <mat-tab label="Rendez-vous ({{ data.appointments.length }})">
+        <section class="pd-section">
+          <h3>À venir ({{ upcoming().length }})</h3>
+          @if (upcoming().length === 0) {
+            <p class="pd-empty">Aucun rendez-vous à venir.</p>
+          }
+          @for (appointment of upcoming(); track appointment.id) {
+            <mat-card class="pd-card">
+              <div class="pd-card-head">
+                <div>
+                  <div class="pd-date">{{ formatDateTime(appointment.start) }}</div>
+                  <div class="pd-sub">
+                    {{ mediumLabel(appointment) }}
+                    @if (appointment.type) {
+                      · {{ appointment.type }}
+                    }
+                  </div>
+                </div>
+                <span class="pd-status" [class]="statusClass(appointment.status)">
+                  {{ statusLabel(appointment.status) }}
+                </span>
+              </div>
+              <mat-card-actions>
+                <button
+                  mat-stroked-button
+                  color="warn"
+                  (click)="cancelAppointment(appointment.id, appointment.start)"
+                >
+                  <mat-icon>event_busy</mat-icon>
+                  Annuler le rendez-vous
+                </button>
+              </mat-card-actions>
+            </mat-card>
+          }
+
+          <h3>Passés ({{ past().length }})</h3>
+          @if (past().length === 0) {
+            <p class="pd-empty">Aucun rendez-vous passé.</p>
+          }
+          @for (appointment of past(); track appointment.id) {
+            <mat-card class="pd-card pd-card-past">
+              <div class="pd-card-head">
+                <div>
+                  <div class="pd-date">{{ formatDateTime(appointment.start) }}</div>
+                  <div class="pd-sub">
+                    {{ mediumLabel(appointment) }}
+                    @if (appointment.type) {
+                      · {{ appointment.type }}
+                    }
+                  </div>
+                </div>
+                <span class="pd-status" [class]="statusClass(appointment.status)">
+                  {{ statusLabel(appointment.status) }}
+                </span>
+              </div>
+            </mat-card>
+          }
+
+          @if (cancelled().length > 0) {
+            <h3>Annulés ({{ cancelled().length }})</h3>
+            @for (appointment of cancelled(); track appointment.id) {
+              <mat-card class="pd-card pd-card-past">
+                <div class="pd-card-head">
+                  <div>
+                    <div class="pd-date">{{ formatDateTime(appointment.start) }}</div>
+                    <div class="pd-sub">{{ mediumLabel(appointment) }}</div>
+                  </div>
+                  <span class="pd-status" [class]="statusClass(appointment.status)">
+                    {{ statusLabel(appointment.status) }}
+                  </span>
+                </div>
+              </mat-card>
+            }
+          }
+        </section>
+      </mat-tab>
+
+      <!-- ------------------------------------------------------ notes -->
+      <mat-tab label="Notes ({{ data.notes.length }})">
+        <section class="pd-section">
+          <p class="pd-hint">
+            Notes personnelles : elles ne sont jamais visibles dans l’espace du patient.
+          </p>
+
+          <mat-card class="pd-card">
+            <mat-card-content>
+              <mat-form-field appearance="outline" class="pd-full">
+                <mat-label>Nouvelle note</mat-label>
+                <textarea
+                  matInput
+                  rows="4"
+                  [ngModel]="noteContent()"
+                  (ngModelChange)="noteContent.set($event)"
+                ></textarea>
+              </mat-form-field>
+            </mat-card-content>
+            <mat-card-actions>
+              <button
+                mat-flat-button
+                color="primary"
+                (click)="addNote()"
+                [disabled]="saving() || !noteContent().trim()"
+              >
+                <mat-icon>save</mat-icon>
+                Enregistrer la note
+              </button>
+            </mat-card-actions>
+          </mat-card>
+
+          @if (data.notes.length === 0) {
+            <p class="pd-empty">Aucune note pour ce patient.</p>
+          }
+          @for (note of data.notes; track note.id) {
+            <mat-card class="pd-card">
+              <mat-card-content>
+                <p class="pd-note">{{ note.content }}</p>
+                <p class="pd-sub">{{ formatDateTime(note.createdAt) }}</p>
+              </mat-card-content>
+              <mat-card-actions align="end">
+                <button mat-button color="warn" (click)="deleteNote(note.id)">
+                  <mat-icon>delete</mat-icon>
+                  Supprimer
+                </button>
+              </mat-card-actions>
+            </mat-card>
+          }
+        </section>
+      </mat-tab>
+
+      <!-- ------------------------------------------- recommandations -->
+      <mat-tab label="Recommandations ({{ data.recommendations.length }})">
+        <section class="pd-section">
+          <p class="pd-hint">
+            Liens de lecture ou de documentation : ils apparaissent dans l’espace du patient.
+          </p>
+
+          <mat-card class="pd-card">
+            <mat-card-content>
+              <mat-form-field appearance="outline" class="pd-full">
+                <mat-label>Titre</mat-label>
+                <input
+                  matInput
+                  type="text"
+                  [ngModel]="recoTitle()"
+                  (ngModelChange)="recoTitle.set($event)"
+                />
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="pd-full">
+                <mat-label>Lien (URL)</mat-label>
+                <input
+                  matInput
+                  type="url"
+                  placeholder="https://..."
+                  [ngModel]="recoUrl()"
+                  (ngModelChange)="recoUrl.set($event)"
+                />
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="pd-full">
+                <mat-label>Commentaire (facultatif)</mat-label>
+                <textarea
+                  matInput
+                  rows="3"
+                  [ngModel]="recoDescription()"
+                  (ngModelChange)="recoDescription.set($event)"
+                ></textarea>
+              </mat-form-field>
+            </mat-card-content>
+            <mat-card-actions>
+              <button
+                mat-flat-button
+                color="primary"
+                (click)="addRecommendation()"
+                [disabled]="saving() || !recoTitle().trim() || !recoUrl().trim()"
+              >
+                <mat-icon>add</mat-icon>
+                Ajouter la recommandation
+              </button>
+            </mat-card-actions>
+          </mat-card>
+
+          @if (data.recommendations.length === 0) {
+            <p class="pd-empty">Aucune recommandation envoyée.</p>
+          }
+          @for (reco of data.recommendations; track reco.id) {
+            <mat-card class="pd-card">
+              <mat-card-content>
+                <a
+                  class="pd-reco-title"
+                  [href]="reco.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <mat-icon inline>link</mat-icon>
+                  {{ reco.title }}
+                </a>
+                @if (reco.description) {
+                  <p class="pd-note">{{ reco.description }}</p>
+                }
+                <p class="pd-sub pd-url">{{ reco.url }}</p>
+              </mat-card-content>
+              <mat-card-actions align="end">
+                <button mat-button color="warn" (click)="deleteRecommendation(reco.id)">
+                  <mat-icon>delete</mat-icon>
+                  Supprimer
+                </button>
+              </mat-card-actions>
+            </mat-card>
+          }
+        </section>
+      </mat-tab>
+
+      <!-- --------------------------------------------------- prompts -->
+      <mat-tab label="Prompts ({{ data.prompts.length }})">
+        <section class="pd-section">
+          <p class="pd-hint">
+            Prompts attachés au patient : ce sont vos consignes de travail, qui peuvent servir de
+            trame à un message ou à une préparation de séance.
+          </p>
+
+          <mat-card class="pd-card">
+            <mat-card-content>
+              <mat-form-field appearance="outline" class="pd-full">
+                <mat-label>Titre du prompt</mat-label>
+                <input
+                  matInput
+                  type="text"
+                  [ngModel]="promptTitle()"
+                  (ngModelChange)="promptTitle.set($event)"
+                />
+              </mat-form-field>
+              <mat-form-field appearance="outline" class="pd-full">
+                <mat-label>Contenu du prompt</mat-label>
+                <textarea
+                  matInput
+                  rows="5"
+                  [ngModel]="promptContent()"
+                  (ngModelChange)="promptContent.set($event)"
+                ></textarea>
+              </mat-form-field>
+            </mat-card-content>
+            <mat-card-actions>
+              <button
+                mat-flat-button
+                color="primary"
+                (click)="addPrompt()"
+                [disabled]="saving() || !promptTitle().trim() || !promptContent().trim()"
+              >
+                <mat-icon>add</mat-icon>
+                Ajouter le prompt
+              </button>
+            </mat-card-actions>
+          </mat-card>
+
+          @if (data.prompts.length === 0) {
+            <p class="pd-empty">Aucun prompt attaché à ce patient.</p>
+          }
+          @for (prompt of data.prompts; track prompt.id) {
+            <mat-card class="pd-card">
+              <mat-card-content>
+                <div class="pd-prompt-title">{{ prompt.title }}</div>
+                <p class="pd-note pd-pre">{{ prompt.content }}</p>
+                <p class="pd-sub">{{ formatDateTime(prompt.createdAt) }}</p>
+              </mat-card-content>
+              <mat-card-actions align="end">
+                <button mat-button color="warn" (click)="deletePrompt(prompt.id)">
+                  <mat-icon>delete</mat-icon>
+                  Supprimer
+                </button>
+              </mat-card-actions>
+            </mat-card>
+          }
+        </section>
+      </mat-tab>
+    </mat-tab-group>
+  }
+</div>

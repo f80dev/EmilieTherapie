@@ -1,0 +1,63 @@
+<h2 mat-dialog-title>Envoyer un message</h2>
+
+<mat-dialog-content>
+  <p class="recipient">
+    <mat-icon inline>mail</mat-icon>
+    Destinataire : <strong>{{ data.email }}</strong>
+  </p>
+
+  @if (data.prompts.length > 0) {
+    <mat-form-field appearance="outline" class="full-width">
+      <mat-label>Utiliser un prompt du patient</mat-label>
+      <mat-select [ngModel]="selectedPrompt()" (ngModelChange)="usePrompt($event)">
+        <mat-option [value]="null">Aucun</mat-option>
+        @for (prompt of data.prompts; track prompt.id) {
+          <mat-option [value]="prompt.id">{{ prompt.title }}</mat-option>
+        }
+      </mat-select>
+      <mat-hint>Le contenu du prompt est repris comme base du message.</mat-hint>
+    </mat-form-field>
+  }
+
+  <mat-form-field appearance="outline" class="full-width">
+    <mat-label>Sujet</mat-label>
+    <input
+      matInput
+      type="text"
+      name="subject"
+      required
+      [ngModel]="subject()"
+      (ngModelChange)="subject.set($event)"
+    />
+  </mat-form-field>
+
+  <mat-form-field appearance="outline" class="full-width">
+    <mat-label>Message</mat-label>
+    <textarea
+      matInput
+      rows="10"
+      name="body"
+      required
+      [ngModel]="body()"
+      (ngModelChange)="body.set($event)"
+    ></textarea>
+  </mat-form-field>
+
+  <p class="hint">
+    Le message est envoyé depuis l’adresse du cabinet. La signature (« Bien à vous, Emilie Pommier
+    ») est ajoutée automatiquement.
+  </p>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end">
+  <button mat-button (click)="cancel()">Annuler</button>
+  <button
+    mat-flat-button
+    color="primary"
+    (click)="send()"
+    [disabled]="!subject().trim() || !body().trim()"
+  >
+    <mat-icon>send</mat-icon>
+    Envoyer
+  </button>
+</mat-dialog-actions>

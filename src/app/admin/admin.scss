@@ -202,3 +202,69 @@ mat-toolbar {
     justify-content: center;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Espace patient — liste des patients
+// ---------------------------------------------------------------------------
+.patients-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), 1fr));
+  gap: 20px;
+
+  @media (max-width: 768px) {
+    gap: 12px;
+  }
+}
+
+.patient-card {
+  margin-bottom: 16px;
+
+  mat-card-title {
+    font-size: 16px;
+    word-break: break-word;
+  }
+
+  .event-details {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 16px;
+      font-size: 12px;
+      font-weight: 500;
+      background-color: var(--secondary-100);
+      color: var(--primary-700);
+
+      &.tentative {
+        background-color: var(--secondary-200);
+        color: var(--warm-medium);
+      }
+    }
+  }
+
+  .description {
+    margin: 12px 0 0;
+    color: var(--warm-medium);
+    font-size: 13px;
+  }
+
+  mat-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    button {
+      margin: 0;
+    }
+  }
+}
+
+.empty-hint {
+  color: var(--warm-light);
+  font-size: 13px;
+  max-width: 520px;
+}
